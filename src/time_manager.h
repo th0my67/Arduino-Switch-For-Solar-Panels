@@ -16,8 +16,9 @@ public:
 
 // Tracks wall-clock time from NTP synchronizations. Hours and night
 // detection come from the epoch clock (RTC), so they survive deep sleep.
-// Sync-attempt rate limiting uses millis() when unsynchronized (no RTC
-// time available yet) and the epoch clock once synchronized.
+// Sync-attempt rate limiting also uses the epoch clock: the RTC counter is
+// monotonic from begin() even before the first sync and keeps running
+// through deep sleep, unlike millis() which freezes while the CPU sleeps.
 class TimeManager {
 public:
     TimeManager(IEpochClock& clock, long utcOffsetSeconds)
@@ -26,7 +27,7 @@ public:
     // Called after each successful NTP synchronization.
     void onNtpSync(unsigned long epochSeconds);
     // Called after each NTP attempt (success or failure).
-    void markSyncAttempt() { lastAttemptMs_ = millis(); attempted_ = true; }
+    void markSyncAttempt() { lastAttemptEpoch_ = clock_.epoch(); attempted_ = true; }
 
     bool isSynced() const { return synced_; }
     int currentHour() const;               // 0..23 local, -1 when unsynced
@@ -36,8 +37,9 @@ public:
     unsigned long localEpoch() const;
     bool isNight(int sleepStartHour) const; // true from sleepStartHour to midnight
 
-    // Rate-limits NTP attempts. Once synced: epoch-based (wall time,
-    // deep-sleep-proof). While unsynced: millis-based.
+    // Rate-limits NTP attempts, epoch-clock-based in both cases
+    // (deep-sleep-proof). While unsynced the epoch is the RTC uptime
+    // counter, which is still monotonic.
     bool shouldAttemptSync(uint32_t regularIntervalS,
                            uint32_t retryIntervalMs) const;
 
@@ -46,7 +48,7 @@ private:
     long utcOffsetSeconds_;
     bool synced_ = false;
     unsigned long lastSyncEpoch_ = 0;
-    unsigned long lastAttemptMs_ = 0;
+    unsigned long lastAttemptEpoch_ = 0;
     bool attempted_ = false;
 };
 

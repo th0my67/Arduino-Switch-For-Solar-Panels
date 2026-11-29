@@ -9,5 +9,7 @@ pio run -e mkr1010_solaredge
 pio run -e mkr1010_debug
 pio run -e mkr1010_ethernet
 pio run -e mkr1010_ota
+pio run -e mkrzero_release
+pio run -e mkrzero_debug
 
 echo "All tests and builds passed."

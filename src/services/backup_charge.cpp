@@ -1,4 +1,5 @@
 #include "services/backup_charge.h"
+#include "utils/logging.h"
 
 BackupChargeController::BackupChargeController(IForecastProvider& provider,
                                                const BackupChargeConfig& config)
@@ -16,20 +17,23 @@ void BackupChargeController::tick(unsigned long localEpochSeconds,
     const long day = (long)(localEpochSeconds / 86400UL);
     const int hour = (int)((localEpochSeconds / 3600UL) % 24UL);
 
-    // One successful evaluation per day, inside the fetch hour.
+    // One evaluation per day, inside the fetch hour.
     if (hour != config_.fetchHour) return;
     if (lastEvaluateDay_ == day) return;
-    if ((localEpochSeconds - lastAttemptEpoch_) < kRetryIntervalS &&
-        lastAttemptEpoch_ != 0) {
-        return; // throttle retries within the hour
-    }
-    lastAttemptEpoch_ = localEpochSeconds;
+    lastEvaluateDay_ = day; // evaluated (real forecast or 0 h fallback)
 
     const auto forecast = provider_->getTomorrowSunshineHours(localEpochSeconds);
+    float sunshineHours = 0.0f;
     if (forecast.isError()) {
-        return; // no data -> no forced charge; retried after kRetryIntervalS
+        // No access to the weather: conservative hypothesis of 0 sunshine
+        // hours tomorrow (worst case for solar heating), so an under-heated
+        // boiler still gets its grid charge. Logged so a permanently broken
+        // forecast path (e.g. https:// on a TLS-less transport) is visible.
+        LOG_VALUE("BACKUP", "no forecast, assuming 0h sun, err=",
+                  (int)forecast.unwrapErr());
+    } else {
+        sunshineHours = forecast.unwrap();
     }
-    lastEvaluateDay_ = day; // evaluated successfully
 
     const uint32_t onMs =
         tracker.onMsInLastDays(localEpochSeconds, config_.historyDays);
@@ -37,7 +41,7 @@ void BackupChargeController::tick(unsigned long localEpochSeconds,
         (uint32_t)(config_.minActivationHours * 3600.0f) * 1000UL;
 
     const bool notEnoughHeating = onMs < thresholdMs;
-    const bool poorSunTomorrow = forecast.unwrap() < config_.sunshineThresholdHours;
+    const bool poorSunTomorrow = sunshineHours < config_.sunshineThresholdHours;
 
     if (!notEnoughHeating || !poorSunTomorrow) {
         return;

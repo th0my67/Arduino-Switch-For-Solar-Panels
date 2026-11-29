@@ -143,25 +143,37 @@ void test_evaluation_runs_once_per_day(void) {
     TEST_ASSERT_EQUAL_INT(0, provider.scripted.size());
 }
 
-void test_failed_forecast_is_retried_and_never_forces(void) {
+void test_failed_forecast_assumes_zero_sun_and_forces_when_cold(void) {
     FakeForecastProvider provider; // always fails (empty script)
     BackupChargeController backup(provider, makeConfig());
     ActivationTracker tracker;
     tracker.record(at(20736, 12), true);
-    tracker.record(at(20736, 12) + 3600, false);
+    tracker.record(at(20736, 12) + 3600, false); // 1 h ON < 2 h: cold boiler
 
+    // No weather access -> conservative 0 h sunshine tomorrow -> the
+    // under-heated boiler gets its grid charge.
     backup.tick(at(20736, 18, 0), tracker);
     TEST_ASSERT_EQUAL_INT(1, provider.calls);
-    TEST_ASSERT_FALSE(backup.isScheduled());
-    // Retried after the 15 min throttle...
+    TEST_ASSERT_TRUE(backup.isScheduled());
+    TEST_ASSERT_EQUAL_UINT32(at(20737, 13), backup.scheduledStartEpoch());
+    TEST_ASSERT_EQUAL_UINT32(at(20737, 16), backup.scheduledEndEpoch());
+    // One evaluation per day: no retry, even later in the fetch hour.
     backup.tick(at(20736, 18, 20), tracker);
-    TEST_ASSERT_EQUAL_INT(2, provider.calls);
-    // ...but not before it.
-    backup.tick(at(20736, 18, 25), tracker);
-    TEST_ASSERT_EQUAL_INT(2, provider.calls);
-    // After the fetch hour: no more attempts until the next day.
     backup.tick(at(20736, 20), tracker);
-    TEST_ASSERT_EQUAL_INT(2, provider.calls);
+    TEST_ASSERT_EQUAL_INT(1, provider.calls);
+}
+
+void test_failed_forecast_does_not_force_when_boiler_heated(void) {
+    FakeForecastProvider provider; // always fails (empty script)
+    BackupChargeController backup(provider, makeConfig());
+    ActivationTracker tracker;
+    // 3 h ON: above the 2 h requirement.
+    tracker.record(at(20736, 12), true);
+    tracker.record(at(20736, 12) + 3UL * 3600UL, false);
+
+    // 0 h fallback alone is not enough: the boiler was heated enough.
+    backup.tick(at(20736, 18, 0), tracker);
+    TEST_ASSERT_EQUAL_INT(1, provider.calls);
     TEST_ASSERT_FALSE(backup.isScheduled());
 }
 
@@ -227,7 +239,8 @@ int main() {
     RUN_TEST(test_forced_window_active_only_between_start_and_end);
     RUN_TEST(test_window_is_dropped_after_it_ends);
     RUN_TEST(test_evaluation_runs_once_per_day);
-    RUN_TEST(test_failed_forecast_is_retried_and_never_forces);
+    RUN_TEST(test_failed_forecast_assumes_zero_sun_and_forces_when_cold);
+    RUN_TEST(test_failed_forecast_does_not_force_when_boiler_heated);
     RUN_TEST(test_fetch_only_happens_in_the_fetch_hour);
     RUN_TEST(test_invalid_clock_does_nothing);
     RUN_TEST(test_no_forcing_before_first_evaluation);

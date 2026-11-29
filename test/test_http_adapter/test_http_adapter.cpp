@@ -160,6 +160,16 @@ void test_body_over_cap_is_rejected(void) {
     TEST_ASSERT_TRUE(net.rawClient.stopped);
 }
 
+void test_body_at_cap_is_accepted(void) {
+    FakeNetwork net;
+    // Content-Length exactly at the cap: accepted (off-by-one regression).
+    net.rawClient.setResponse("HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n0123456789abcdef");
+    ArduinoHttpClientAdapter adapter(net, 16);
+    auto r = adapter.get(kUrl, 1000);
+    TEST_ASSERT_TRUE(r.isOk());
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef", r.unwrap().c_str());
+}
+
 void test_no_content_length_reads_until_close(void) {
     FakeNetwork net;
     net.rawClient.setResponse("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"a\":1}");
@@ -242,6 +252,7 @@ int main() {
     RUN_TEST(test_offline_network_autoconnects);
     RUN_TEST(test_offline_network_connect_fails);
     RUN_TEST(test_body_over_cap_is_rejected);
+    RUN_TEST(test_body_at_cap_is_accepted);
     RUN_TEST(test_no_content_length_reads_until_close);
     RUN_TEST(test_garbage_status_line_is_invalid_response);
     RUN_TEST(test_timeout_waiting_for_status);

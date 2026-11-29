@@ -36,9 +36,10 @@ bool TimeManager::shouldAttemptSync(uint32_t regularIntervalS,
         const unsigned long elapsedS = clock_.epoch() - lastSyncEpoch_;
         return elapsedS >= regularIntervalS;
     }
-    // millis()-based retry while no RTC time is available. Deep sleeps
-    // freeze millis(), which only delays retries, never spams them.
-    return (millis() - lastAttemptMs_) >= retryIntervalMs;
+    // Uptime-based retry while unsynchronized: the RTC counter is monotonic
+    // even before the first sync and is NOT frozen by deep sleep (millis()
+    // is), so retries stay correctly paced in wall-clock time.
+    return (clock_.epoch() - lastAttemptEpoch_) * 1000UL >= retryIntervalMs;
 }
 
 bool NtpSync::epochFromResponse(const uint8_t* packet, size_t len,

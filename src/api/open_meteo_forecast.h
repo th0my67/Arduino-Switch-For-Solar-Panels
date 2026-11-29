@@ -6,20 +6,26 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-// Sunshine forecast via the Open-Meteo daily forecast API (HTTPS, free,
-// no API key). Uses the official `sunshine_hours` daily variable.
+// Sunshine forecast via the Open-Meteo daily forecast API (free, no API
+// key). Uses the official `sunshine_duration` daily variable, which the
+// API reports in SECONDS and which is converted to hours here.
+// The scheme is selectable: https:// when the transport has TLS (WiFi),
+// plain http:// on transports without TLS (MKR ETH Shield / W5500) —
+// Open-Meteo serves the same payload on port 80 without redirecting.
 class OpenMeteoForecast : public IForecastProvider {
 public:
     OpenMeteoForecast(double latitude, double longitude,
-                      const char* timezone, IHttpClient& httpClient);
+                      const char* timezone, IHttpClient& httpClient,
+                      bool secure = true);
     virtual ~OpenMeteoForecast() = default;
 
     Result<float, ForecastError> getTomorrowSunshineHours(
         unsigned long localEpochSeconds) override;
 
     // Extracts the sunshine hours for the given local day number from an
-    // Open-Meteo daily payload. Returns false when the day is absent, the
-    // value is null (not forecast yet) or not a number.
+    // Open-Meteo daily payload (`sunshine_duration`, in seconds, converted
+    // to hours). Returns false when the day is absent, the value is null
+    // (not forecast yet) or not a number.
     static bool extractSunshineForDay(const JsonDocument& doc,
                                       long localDayNumber,
                                       float& hoursOut);

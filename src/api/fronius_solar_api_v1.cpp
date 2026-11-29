@@ -82,8 +82,18 @@ Result<int, InverterError> FroniusSolarApiV1::getCurrentPower() {
 
     int power = 0;
     if (!extractPower(doc, power)) {
-        // Fronius answers {"Body":{"Data":null}} for an unknown device:
-        // indistinguishable from a malformed payload for our purpose.
+        // Fronius omits the PAC field entirely when the inverter is not
+        // producing (night, standby: the answer then carries only
+        // DAY_ENERGY/DeviceStatus/...). A reachable inverter with a valid
+        // Data object but no PAC key means 0 W, not an error. Fail-safe
+        // direction: 0 W keeps the switch OFF. {"Body":{"Data":null}}
+        // (unknown device) and a PAC key that is present but invalid
+        // remain errors.
+        JsonVariantConst data = doc["Body"]["Data"];
+        const bool dataIsObject = !data.isNull() && data.is<JsonObjectConst>();
+        if (dataIsObject && !data.as<JsonObjectConst>().containsKey("PAC")) {
+            return Result<int, InverterError>::ok(0);
+        }
         return Result<int, InverterError>::err(InverterError::InvalidResponse);
     }
 

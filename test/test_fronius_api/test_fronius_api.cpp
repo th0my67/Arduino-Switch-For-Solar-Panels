@@ -63,13 +63,18 @@ void test_negative_power_is_reported(void) {
     TEST_ASSERT_EQUAL_INT(-42, r.unwrap());
 }
 
-void test_missing_pac_is_invalid(void) {
+void test_missing_pac_means_zero_watt(void) {
+    // At night / standby the Fronius omits PAC entirely (the answer then
+    // carries only DAY_ENERGY, DeviceStatus, ...): a reachable inverter
+    // without the PAC key means 0 W, not an error.
     FakeHttpClient http;
     http.responses.push_back(Result<String, HttpError>::ok(
-        String("{\"Body\":{\"Data\":{\"DAY_ENERGY\":{\"Value\":1}}}}")));
+        String("{\"Body\":{\"Data\":{\"DAY_ENERGY\":{\"Value\":16147},"
+               "\"DeviceStatus\":{\"StatusCode\":3}}}}")));
     auto api = makeApi(http);
     auto r = api.getCurrentPower();
-    TEST_ASSERT_EQUAL_INT((int)InverterError::InvalidResponse, (int)r.unwrapErr());
+    TEST_ASSERT_TRUE(r.isOk());
+    TEST_ASSERT_EQUAL_INT(0, r.unwrap());
 }
 
 void test_null_data_device_unknown(void) {
@@ -208,7 +213,7 @@ int main() {
     RUN_TEST(test_valid_power_reading);
     RUN_TEST(test_float_power_value);
     RUN_TEST(test_negative_power_is_reported);
-    RUN_TEST(test_missing_pac_is_invalid);
+    RUN_TEST(test_missing_pac_means_zero_watt);
     RUN_TEST(test_null_data_device_unknown);
     RUN_TEST(test_string_pac_is_invalid);
     RUN_TEST(test_null_pac_is_invalid);

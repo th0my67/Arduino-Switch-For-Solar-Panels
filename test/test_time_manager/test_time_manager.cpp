@@ -260,9 +260,13 @@ void test_resync_rate_limits_when_unsynced(void) {
     FakeEpochClock clock;
     TimeManager tm(clock, 0);
     tm.markSyncAttempt();
-    // Retry interval is millis-based while no RTC time exists.
+    // Retry interval is uptime-based (RTC counter) while unsynced: the RTC
+    // is monotonic even before the first sync and is not frozen by deep
+    // sleep, unlike millis().
     TEST_ASSERT_FALSE(tm.shouldAttemptSync(86400, 1800000));
-    stubs::advanceMillis(1800000);
+    clock.advanceSeconds(1799);
+    TEST_ASSERT_FALSE(tm.shouldAttemptSync(86400, 1800000));
+    clock.advanceSeconds(1); // 1800 s = 30 min
     TEST_ASSERT_TRUE(tm.shouldAttemptSync(86400, 1800000));
 }
 

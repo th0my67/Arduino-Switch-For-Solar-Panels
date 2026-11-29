@@ -67,4 +67,16 @@ inline void pinMode(uint8_t pin, uint8_t mode) { if (pin < 32) stubs::g_pinMode[
 inline void digitalWrite(uint8_t pin, uint8_t value) { if (pin < 32) stubs::g_pinState[pin] = value; }
 inline int digitalRead(uint8_t pin) { return (pin < 32) ? stubs::g_pinState[pin] : 0; }
 
+// F() macro and a no-op Serial so logging.h compiles in native tests.
+#define F(x) x
+class StubSerial {
+public:
+    void begin(unsigned long) {}
+    template <typename T> void print(const T&) {}
+    template <typename T> void println(const T&) {}
+    void println() {}
+    explicit operator bool() const { return true; }
+};
+inline StubSerial Serial;
+
 #endif

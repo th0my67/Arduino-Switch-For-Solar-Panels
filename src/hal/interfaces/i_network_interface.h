@@ -25,6 +25,9 @@ public:
     virtual bool connect() = 0;
     virtual bool isConnected() const = 0;
     virtual void disconnect() = 0;
+    // Housekeeping to call once per main-loop iteration (e.g. DHCP lease
+    // renewal on Ethernet). Default: nothing to do.
+    virtual void poll() {}
     virtual Client* createClient() = 0;
     // TLS-capable client for https:// URLs. Returns nullptr when the
     // backend has no TLS support (e.g. plain Ethernet).

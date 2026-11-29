@@ -34,8 +34,10 @@ evaluates both of these conditions:
 
 When both hold, the boiler is charged **from the grid** the next day:
 the switch is forced ON at **13:00** for **3 hours**, regardless of
-production. Without a valid clock or a usable forecast nothing is ever
-forced ON from the grid. All thresholds are configurable (see below).
+production. Without a valid clock nothing is ever forced ON from the
+grid; when the forecast cannot be fetched, 0 sunshine hours are assumed
+for tomorrow (conservative worst case). All thresholds are configurable
+(see below).
 
 The sunshine forecast comes from the Open-Meteo daily API — see
 [Sunshine forecast](#sunshine-forecast) for why not MeteoSwiss.
@@ -192,15 +194,20 @@ Behavior notes:
 - the ON-hours history lives in RAM: a power cycle forgets it, which can
   cause one extra grid charge while the history rebuilds (fail direction
   chosen deliberately: comfort over strict grid frugality);
-- a failed forecast fetch is retried every 15 minutes inside the fetch
-  hour; if it never succeeds, no charge is forced that day (no forced
-  grid heating on missing data).
+- the forecast is evaluated once per day inside the fetch hour; when the
+  weather cannot be fetched, a conservative **0 sunshine hours** is assumed
+  for tomorrow (worst case), so an under-heated boiler still gets its grid
+  charge — same fail direction as the RAM history (comfort over strict
+  grid frugality). The fallback is logged on the serial console.
 
 #### Sunshine forecast
 
 The forecast provider is pluggable (`IForecastProvider`). The shipped
 implementation is **Open-Meteo** (HTTPS, free, no API key, ~250-byte
-response, official `sunshine_hours` daily variable). MeteoSwiss was
+response, official `sunshine_duration` daily variable, reported in seconds
+and converted to hours by the client). The scheme is `https://` on WiFi
+builds and plain `http://` on Ethernet builds (the W5500 shield has no TLS
+client; Open-Meteo serves the same payload on port 80). MeteoSwiss was
 evaluated first but is not usable from this board:
 
 - its open data publishes the sunshine forecast (`sre000h0`) only as
@@ -218,7 +225,7 @@ Requirements: [PlatformIO](https://platformio.org/).
 
 ```bash
 tools/build.sh            # unit tests + all firmware builds
-pio test -e native_test   # 158 host unit tests
+pio test -e native_test   # 160 host unit tests
 tools/upload.sh                          # upload Fronius release firmware
 tools/upload.sh mkr1010_solaredge       # upload SolarEdge firmware
 pio device monitor                      # serial console (debug env)
@@ -242,6 +249,8 @@ gaps, history windows) and the full backup-charge decision matrix.
 | `mkr1010_debug` | verbose serial + LED patterns |
 | `mkr1010_ethernet` | adds the Ethernet (SPI shield) backend |
 | `mkr1010_ota` | links the OTA library for remote updates |
+| `mkrzero_release` | MKR Zero + MKR ETH Shield, production (`-Os`, no logging) |
+| `mkrzero_debug` | MKR Zero + MKR ETH Shield, verbose serial + LED patterns |
 | `native_test` | host unit tests |
 
 Debug LED patterns (debug env only):

@@ -24,13 +24,17 @@ bool isDigits(const char* s, size_t count) {
 
 OpenMeteoForecast::OpenMeteoForecast(double latitude, double longitude,
                                      const char* timezone,
-                                     IHttpClient& httpClient)
+                                     IHttpClient& httpClient,
+                                     bool secure)
     : httpClient_(&httpClient) {
-    // Built once: the location never changes at runtime.
-    url_ = String("https://api.open-meteo.com/v1/forecast?latitude=") +
+    // Built once: the location never changes at runtime. The scheme depends
+    // on the transport: plain http:// where no TLS client exists (W5500
+    // Ethernet shield); Open-Meteo answers the same payload on port 80.
+    url_ = String(secure ? "https://" : "http://") +
+           String("api.open-meteo.com/v1/forecast?latitude=") +
            String(latitude, 4) +
            String("&longitude=") + String(longitude, 4) +
-           String("&daily=sunshine_hours&forecast_days=2&timezone=") +
+           String("&daily=sunshine_duration&forecast_days=2&timezone=") +
            String(timezone ? timezone : "UTC");
 }
 
@@ -56,7 +60,9 @@ bool OpenMeteoForecast::extractSunshineForDay(const JsonDocument& doc,
                                                long localDayNumber,
                                                float& hoursOut) {
     JsonVariantConst time = doc["daily"]["time"];
-    JsonVariantConst sunshine = doc["daily"]["sunshine_hours"];
+    // The API reports sunshine_duration in SECONDS (daily_units confirms it);
+    // the interface contract of this class is hours.
+    JsonVariantConst sunshine = doc["daily"]["sunshine_duration"];
     if (time.isNull() || sunshine.isNull()) return false;
 
     JsonArrayConst timeArray = time.as<JsonArrayConst>();
@@ -72,11 +78,11 @@ bool OpenMeteoForecast::extractSunshineForDay(const JsonDocument& doc,
             JsonVariantConst value = sunshineArray[index];
             if (value.isNull()) return false; // not forecast yet
             if (value.is<float>()) {
-                hoursOut = value.as<float>();
+                hoursOut = value.as<float>() / 3600.0f;
                 return true;
             }
             if (value.is<int>()) {
-                hoursOut = (float)value.as<int>();
+                hoursOut = (float)value.as<int>() / 3600.0f;
                 return true;
             }
             return false; // not a number
@@ -114,7 +120,7 @@ Result<float, ForecastError> OpenMeteoForecast::getTomorrowSunshineHours(
     // Filtered parse: only the daily arrays are retained.
     JsonDocument filter;
     filter["daily"]["time"] = true;
-    filter["daily"]["sunshine_hours"] = true;
+    filter["daily"]["sunshine_duration"] = true;
 
     JsonDocument doc;
     const DeserializationError jsonError =

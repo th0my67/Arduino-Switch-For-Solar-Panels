@@ -79,14 +79,19 @@ Result<String, HttpError> ArduinoHttpClientAdapter::get(const char* url,
 
     // Bounded body read. Without Content-Length the read stops when the
     // server closes the connection or the overall deadline expires.
+    // Pre-allocate the cap: appending byte-by-byte into a growing String is
+    // O(n^2) on the SAMD21 heap and fragments it over weeks of uptime.
     const unsigned long deadline = millis() + timeoutMs;
     String body;
+    body.reserve(maxBodyBytes_ + 1);
     while (true) {
         while (http.available() != 0) {
             const int c = http.read();
             if (c < 0) break;
             body += (char)c;
-            if (body.length() >= maxBodyBytes_) {
+            // A body of exactly maxBodyBytes_ is accepted; only strictly
+            // larger bodies are rejected.
+            if (body.length() > maxBodyBytes_) {
                 return Result<String, HttpError>::err(HttpError::InvalidResponse);
             }
         }

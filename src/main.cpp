@@ -3,7 +3,12 @@
 #include <RTCZero.h>
 
 #include "config.h"
+#if ETHERNET_ENABLED
+#include <Ethernet.h>
+#include "hal/implementations/ethernet_network.h"
+#else
 #include "hal/implementations/wifi_network.h"
+#endif
 #include "hal/implementations/arduino_http_client_adapter.h"
 #if INVERTER_BRAND == INVERTER_BRAND_SOLAREDGE
 #include "api/solaredge_api_v2.h"
@@ -62,19 +67,40 @@ private:
     bool set_ = false;
 };
 
-WiFiNetwork wifiNetwork(config::WIFI_SSID, config::WIFI_PASS,
-                        config::WIFI_CONNECT_TIMEOUT_MS);
-ArduinoHttpClientAdapter httpClient(wifiNetwork, config::HTTP_MAX_BODY_BYTES);
+#if ETHERNET_ENABLED
+EthernetNetwork network(config::ETHERNET_USE_STATIC_MAC, config::ETHERNET_MAC,
+                        config::ETHERNET_USE_STATIC_IP,
+                        config::ETHERNET_IP, config::ETHERNET_DNS,
+                        config::ETHERNET_GATEWAY, config::ETHERNET_SUBNET,
+                        config::ETHERNET_DHCP_TIMEOUT_MS);
+#else
+WiFiNetwork network(config::WIFI_SSID, config::WIFI_PASS,
+                    config::WIFI_CONNECT_TIMEOUT_MS);
+#endif
+INetworkInterface& networkRef = network;
+ArduinoHttpClientAdapter httpClient(networkRef, config::HTTP_MAX_BODY_BYTES);
+
+// Low-power wait between PowerMonitor retries: deep sleep in release,
+// plain delay in debug so the USB serial port stays alive.
+void powerMonitorWait(uint32_t ms) {
+#if DEBUG
+    delay(ms);
+#else
+    LowPower.deepSleep(ms);
+#endif
+}
 
 #if INVERTER_BRAND == INVERTER_BRAND_SOLAREDGE
 PowerMonitor powerMonitor(std::unique_ptr<IInverterAPI>(new SolarEdgeApiV2(
     config::SOLAREDGE_SITE_ID, config::SOLAREDGE_API_KEY, httpClient,
-    config::SOLAREDGE_HOST)));
+    config::SOLAREDGE_HOST)),
+    3, 500, powerMonitorWait);
 #else
 PowerMonitor powerMonitor(std::unique_ptr<IInverterAPI>(new FroniusSolarApiV1(
     IPAddress(config::INVERTER_IP[0], config::INVERTER_IP[1],
               config::INVERTER_IP[2], config::INVERTER_IP[3]),
-    httpClient)));
+    httpClient)),
+    3, 500, powerMonitorWait);
 #endif
 SwitchController switchController(config::SWITCH_PIN,
                                     config::POWER_ON_THRESHOLD_W,
@@ -86,9 +112,12 @@ RtcEpochSource rtcEpochSource;
 TimeManager timeManager(rtcEpochSource, config::UTC_OFFSET_SECONDS);
 
 #if BACKUP_ENABLED
+// Plain http:// on Ethernet builds (the W5500 shield has no TLS client);
+// Open-Meteo serves the same payload on port 80. https:// on WiFi builds.
 OpenMeteoForecast sunshineForecast(config::WEATHER_LATITUDE,
                                     config::WEATHER_LONGITUDE,
-                                    config::WEATHER_TIMEZONE, httpClient);
+                                    config::WEATHER_TIMEZONE, httpClient,
+                                    !ETHERNET_ENABLED);
 ActivationTracker activationTracker;
 BackupChargeConfig backupConfig = {
     config::BACKUP_MIN_ACTIVATION_H,
@@ -102,21 +131,23 @@ BackupChargeController backupCharge(sunshineForecast, backupConfig);
 bool backupWindowWasActive = false;
 #endif
 
-// Wall-clock milliseconds for SwitchController timing.
-// RTC-based once synchronized (deep-sleep-proof); millis() before that.
-// The one-shot domain switch at the first NTP sync can only let a single
-// early or late switch decision slip through: the hysteresis bounds the
-// impact to one poll period.
+// Monotonic milliseconds for SwitchController timing. Always RTC-based:
+// the RTC counter runs from begin() (uptime before the first NTP sync)
+// and keeps running through LowPower.deepSleep(), unlike millis() which
+// freezes while the CPU sleeps. The one-shot domain switch at the first
+// NTP sync can only let a single early or late switch decision slip
+// through: the hysteresis bounds the impact to one poll period.
 uint32_t wallClockMs() {
-    if (rtcEpochSource.isSet()) {
-        return (uint32_t)(rtcEpochSource.epoch() * 1000UL);
-    }
-    return millis();
+    return (uint32_t)(rtcEpochSource.epoch() * 1000UL);
 }
 
 bool attemptNtpSync() {
     timeManager.markSyncAttempt();
+#if ETHERNET_ENABLED
+    EthernetUDP udp;
+#else
     WiFiUDP udp;
+#endif
     unsigned long epoch = 0;
     if (!NtpSync::sync(udp, config::NTP_SERVER, epoch, config::NTP_TIMEOUT_MS)) {
         LOG_ERROR("NTP", "sync failed");
@@ -128,13 +159,14 @@ bool attemptNtpSync() {
 }
 
 bool ensureNetwork() {
-    if (wifiNetwork.isConnected()) return true;
-    LOG_INFO("WiFi", "connecting...");
-    const bool ok = wifiNetwork.connect();
+    if (networkRef.isConnected()) return true;
+    LOG_INFO(networkRef.getConnectionType(), "connecting...");
+    const bool ok = networkRef.connect();
     if (!ok) {
-        LOG_ERROR("WiFi", "connection failed");
+        LOG_ERROR(networkRef.getConnectionType(), "connection failed");
     } else {
-        LOG_VALUE("WiFi", "connected, signal ", wifiNetwork.getSignalQuality());
+        LOG_VALUE(networkRef.getConnectionType(), "connected, signal ",
+                  networkRef.getSignalQuality());
     }
     return ok;
 }
@@ -166,10 +198,15 @@ void setup() {
 }
 
 void loop() {
+    // 0. Link housekeeping (DHCP lease renewal on Ethernet).
+    networkRef.poll();
+
     // 1. Measure production (bounded retries inside PowerMonitor).
     const auto reading = powerMonitor.getOutputPower();
     if (reading.isOk()) {
         LOG_VALUE("PWR", "W = ", reading.unwrap());
+    } else {
+        LOG_VALUE("PWR", "read error, code=", (int)reading.unwrapErr());
     }
 
     // 2. Drive the switch (hysteresis, min durations, fail-safe).
@@ -191,7 +228,10 @@ void loop() {
         switchController.applyReading(reading, nowMs);
     }
     if (localEpoch != 0) {
-        activationTracker.record(localEpoch, switchController.isOn());
+        // A forced grid charge is not solar heating: do not count it as
+        // ON time for the backup decision.
+        activationTracker.record(localEpoch,
+                                 switchController.isOn() && !backupWindowWasActive);
     }
 #else
     switchController.applyReading(reading, nowMs);
@@ -207,7 +247,14 @@ void loop() {
     if (timeManager.isNight(config::SLEEP_START_HOUR)) {
         LOG_INFO("SLEEP", "night sleep");
         switchController.forceOff(wallClockMs());
-        wifiNetwork.disconnect(); // NINA module fully powered down
+#if BACKUP_ENABLED
+        // Attribute the ON time up to now (the switch just went OFF), so
+        // the sleep that follows is not later credited as phantom ON time.
+        if (timeManager.localEpoch() != 0) {
+            activationTracker.record(timeManager.localEpoch(), false);
+        }
+#endif
+        networkRef.disconnect(); // drop the link; next connect() renews DHCP
         lowPowerWait(config::NIGHT_SLEEP_DURATION_MS);
         // The RTC kept running: time is still valid after the wake.
         if (!ensureNetwork()) {

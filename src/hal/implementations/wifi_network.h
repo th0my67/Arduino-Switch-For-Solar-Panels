@@ -1,6 +1,8 @@
 #ifndef WIFI_NETWORK_H
 #define WIFI_NETWORK_H
 
+#if !ETHERNET_ENABLED
+
 #include "hal/interfaces/i_network_interface.h"
 #include <WiFiNINA.h>
 
@@ -31,4 +33,5 @@ private:
     WiFiSSLClient sslClient_; // TLS client for https:// (cloud APIs)
 };
 
+#endif // !ETHERNET_ENABLED
 #endif

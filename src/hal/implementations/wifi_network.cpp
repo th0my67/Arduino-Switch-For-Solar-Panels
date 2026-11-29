@@ -1,5 +1,7 @@
 #include "hal/implementations/wifi_network.h"
 
+#if !ETHERNET_ENABLED
+
 WiFiNetwork::WiFiNetwork(const char* ssid, const char* password,
                          uint32_t connectTimeoutMs)
     : ssid_(ssid), password_(password), connectTimeoutMs_(connectTimeoutMs) {}
@@ -65,3 +67,5 @@ void WiFiNetwork::enableLowPowerMode() const {
     // idle current. Must be re-enabled after each WiFi re-initialization.
     WiFi.lowPowerMode();
 }
+
+#endif // !ETHERNET_ENABLED

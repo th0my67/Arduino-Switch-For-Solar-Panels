@@ -28,11 +28,12 @@ static OpenMeteoForecast makeApi(FakeHttpClient& http) {
 }
 
 // Typical Open-Meteo daily payload. With timezone=Europe/Zurich the
-// daily.time entries are local dates.
+// daily.time entries are local dates. sunshine_duration is in SECONDS
+// (3.7 h = 13320 s, 2.9 h = 10440 s).
 static const char kPayload[] =
     "{\"latitude\":46.5,\"longitude\":6.6,\"timezone\":\"Europe/Zurich\","
     "\"daily\":{\"time\":[\"2026-10-10\",\"2026-10-11\"],"
-    "\"sunshine_hours\":[3.7,2.9]}}";
+    "\"sunshine_duration\":[13320.0,10440.0]}}";
 
 // Local epoch helper: day number * 86400 + local hour.
 static unsigned long epochAtLocalDay(long unixDay, int localHour) {
@@ -49,9 +50,19 @@ void test_url_contains_location_and_parameters(void) {
     TEST_ASSERT_TRUE(url.startsWith("https://api.open-meteo.com/v1/forecast?"));
     TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "latitude=46.5000"));
     TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "longitude=6.6000"));
-    TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "daily=sunshine_hours"));
+    TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "daily=sunshine_duration"));
     TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "forecast_days=2"));
     TEST_ASSERT_NOT_NULL(strstr(url.c_str(), "timezone=Europe/Zurich"));
+}
+
+void test_plain_http_scheme_when_no_tls(void) {
+    FakeHttpClient http;
+    http.responses.push_back(Result<String, HttpError>::ok(String(kPayload)));
+    // secure=false: transports without TLS (W5500 Ethernet shield).
+    OpenMeteoForecast api(46.5, 6.6, "Europe/Zurich", http, false);
+    api.getTomorrowSunshineHours(epochAtLocalDay(20736, 10));
+    TEST_ASSERT_EQUAL_INT(1, (int)http.requestedUrls.size());
+    TEST_ASSERT_TRUE(http.requestedUrls[0].startsWith("http://api.open-meteo.com/v1/forecast?"));
 }
 
 void test_day_number_from_date_string(void) {
@@ -106,7 +117,7 @@ void test_null_sunshine_is_rejected(void) {
     FakeHttpClient http;
     http.responses.push_back(Result<String, HttpError>::ok(
         String("{\"daily\":{\"time\":[\"2026-10-10\",\"2026-10-11\"],"
-               "\"sunshine_hours\":[3.7,null]}}")));
+               "\"sunshine_duration\":[13320.0,null]}}")));
     auto api = makeApi(http);
     auto r = api.getTomorrowSunshineHours(epochAtLocalDay(20736, 18));
     TEST_ASSERT_TRUE(r.isError());
@@ -158,7 +169,7 @@ void test_integer_sunshine_value(void) {
     FakeHttpClient http;
     http.responses.push_back(Result<String, HttpError>::ok(
         String("{\"daily\":{\"time\":[\"2026-10-10\",\"2026-10-11\"],"
-               "\"sunshine_hours\":[3.7,8]}}")));
+               "\"sunshine_duration\":[13320.0,28800]}}"))); // 28800 s = 8 h
     auto api = makeApi(http);
     auto r = api.getTomorrowSunshineHours(epochAtLocalDay(20736, 18));
     TEST_ASSERT_TRUE(r.isOk());
@@ -168,6 +179,7 @@ void test_integer_sunshine_value(void) {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_url_contains_location_and_parameters);
+    RUN_TEST(test_plain_http_scheme_when_no_tls);
     RUN_TEST(test_day_number_from_date_string);
     RUN_TEST(test_date_string_validation);
     RUN_TEST(test_tomorrow_sunshine_extracted);

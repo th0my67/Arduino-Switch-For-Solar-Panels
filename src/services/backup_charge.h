@@ -13,8 +13,10 @@
 // charged from the grid the NEXT day: the switch is forced ON from
 // startHour for chargeDurationHours.
 //
-// Fail-safe: without a valid clock or a usable forecast, nothing is ever
-// forced ON from the grid.
+// Fail-safe: without a valid clock, nothing is ever forced ON from the
+// grid. Without access to the weather, a conservative 0 sunshine hours is
+// assumed for tomorrow (worst case for solar heating), so an under-heated
+// boiler still gets its grid charge; the fallback is logged.
 struct BackupChargeConfig {
     float minActivationHours;      // e.g. 2.0
     uint8_t historyDays;          // e.g. 2 (look-back window)
@@ -43,8 +45,6 @@ public:
         return lastEvaluateDay_ == localDayNumber;
     }
 
-    static const uint32_t kRetryIntervalS = 900; // retry a failed fetch every 15 min
-
 private:
     IForecastProvider* provider_;
     BackupChargeConfig config_;
@@ -52,7 +52,6 @@ private:
     unsigned long startEpoch_ = 0;
     unsigned long endEpoch_ = 0;
     long lastEvaluateDay_ = -1000000000L;
-    unsigned long lastAttemptEpoch_ = 0;
 };
 
 #endif

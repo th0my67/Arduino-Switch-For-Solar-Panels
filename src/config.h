@@ -29,10 +29,27 @@ constexpr const char* WIFI_PASS = SECRET_PASS;
 #endif
 
 // Fronius (local network, plain HTTP, no authentication)
-constexpr uint8_t INVERTER_IP[4] = {192, 168, 1, 161};
+constexpr uint8_t INVERTER_IP[4] = {192, 168, 0, 50};
 constexpr uint16_t HTTP_TIMEOUT_MS = 5000;
 constexpr size_t HTTP_MAX_BODY_BYTES = 4096; // bounded: SAMD21 has 32 KB RAM
 constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 20000;
+
+// Ethernet (MKR ETH Shield, used when ETHERNET_ENABLED=1, e.g. on the
+// MKR Zero which has no built-in WiFi).
+// MAC: by default it is derived from the SAMD21 unique serial number, so
+// DHCP works out of the box with no manual entry. Set ETHERNET_USE_STATIC_MAC
+// to true to use the fixed ETHERNET_MAC below instead (e.g. the sticker on
+// the shield, or the DE:AD:BE:EF:FE:ED used on the old Fronius branch).
+constexpr bool ETHERNET_USE_STATIC_MAC = false;
+constexpr uint8_t ETHERNET_MAC[6] = {0xDE, 0xAD, 0xBE, 0xEF, 0xFE, 0xED};
+constexpr uint32_t ETHERNET_DHCP_TIMEOUT_MS = 10000;
+
+// Static IP instead of DHCP: set to true and fill in the addresses below.
+constexpr bool ETHERNET_USE_STATIC_IP = false;
+constexpr uint8_t ETHERNET_IP[4]      = {192, 168, 0, 60};
+constexpr uint8_t ETHERNET_DNS[4]     = {192, 168, 0, 254};
+constexpr uint8_t ETHERNET_GATEWAY[4] = {192, 168, 0, 254};
+constexpr uint8_t ETHERNET_SUBNET[4]  = {255, 255, 255, 0};
 
 // SolarEdge (cloud Monitoring API v2)
 #ifndef SECRET_SOLAREDGE_SITE_ID
