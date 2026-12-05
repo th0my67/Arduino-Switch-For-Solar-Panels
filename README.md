@@ -136,6 +136,7 @@ by the radio; micro-amps range for the CPU during standby sleep.
 | Parameter | Default | Description |
 |---|---|---|
 | `SWITCH_PIN` | `6` | Digital pin emitting the 3.3 V signal. |
+| `SWITCH_ACTIVE_LOW` | `false` | Physical level of `SWITCH_PIN` when the switch is ON: `false` = ON is HIGH (3.3 V on the pin, default); `true` = ON is LOW (0 V), for active-low relays. OFF is always the opposite level, including at boot and in fail-safe. |
 | `POWER_ON_THRESHOLD_W` | `5000` | Production (W) at/above which the switch turns ON. |
 | `POWER_OFF_THRESHOLD_W` | `4500` | Production (W) at/below which it turns OFF. Must be below the ON threshold (an inverted pair is auto-normalized at startup). |
 | `MIN_ON_TIME_MS` | `300000` | Minimum time the switch stays ON (5 min). |

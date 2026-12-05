@@ -175,6 +175,30 @@ void test_time_in_current_state(void) {
     TEST_ASSERT_EQUAL_UINT32(9000, c.timeInCurrentStateMs(10000));
 }
 
+void test_active_low_inverts_pin_levels(void) {
+    // activeLow = true: ON drives the pin LOW, OFF drives it HIGH.
+    SwitchController c(kPin, kOn, kOff, kMinOn, kMinOff, kFailLimit, true);
+    c.begin(millis());
+    TEST_ASSERT_EQUAL_INT(OUTPUT, stubs::pinModeSet(kPin));
+    TEST_ASSERT_EQUAL_INT(HIGH, stubs::pinState(kPin)); // OFF = HIGH
+    TEST_ASSERT_FALSE(c.isOn());
+
+    stubs::advanceMillis(kMinOff);
+    applyPower(c, 6000);
+    TEST_ASSERT_TRUE(c.isOn());
+    TEST_ASSERT_EQUAL_INT(LOW, stubs::pinState(kPin)); // ON = LOW
+
+    stubs::advanceMillis(kMinOn);
+    applyPower(c, 100);
+    TEST_ASSERT_FALSE(c.isOn());
+    TEST_ASSERT_EQUAL_INT(HIGH, stubs::pinState(kPin)); // OFF = HIGH
+
+    c.forceOn(millis());
+    TEST_ASSERT_EQUAL_INT(LOW, stubs::pinState(kPin));
+    c.forceOff(millis());
+    TEST_ASSERT_EQUAL_INT(HIGH, stubs::pinState(kPin));
+}
+
 void test_force_on(void) {
     auto c = makeController();
     c.begin(millis());
@@ -215,5 +239,6 @@ int main() {
     RUN_TEST(test_time_rollover_is_safe);
     RUN_TEST(test_inverted_thresholds_are_normalized);
     RUN_TEST(test_time_in_current_state);
+    RUN_TEST(test_active_low_inverts_pin_levels);
     return UNITY_END();
 }

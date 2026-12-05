@@ -107,7 +107,8 @@ SwitchController switchController(config::SWITCH_PIN,
                                     config::POWER_OFF_THRESHOLD_W,
                                     config::MIN_ON_TIME_MS,
                                     config::MIN_OFF_TIME_MS,
-                                    config::FAILURES_BEFORE_FORCED_OFF);
+                                    config::FAILURES_BEFORE_FORCED_OFF,
+                                    config::SWITCH_ACTIVE_LOW);
 RtcEpochSource rtcEpochSource;
 TimeManager timeManager(rtcEpochSource, config::UTC_OFFSET_SECONDS);
 

@@ -12,6 +12,10 @@
 //  - fail-safe: after N consecutive failed readings the switch is forced
 //    OFF so the boiler never heats from grid power unknowingly.
 //
+// activeLow inverts the physical level of the pin: by default ON = HIGH
+// (3.3 V on the pin); with activeLow = true, ON = LOW (0 V) and OFF = HIGH,
+// for relays/solid-state relays that trigger on a low level.
+//
 // Time is injected at each call (nowMs), NOT read from millis(): on the
 // target board millis() freezes during LowPower.deepSleep(), so wall
 // time comes from the RTC (epoch * 1000). The caller must stay in a
@@ -23,7 +27,8 @@ public:
                      int offThresholdW,
                      uint32_t minOnTimeMs,
                      uint32_t minOffTimeMs,
-                     uint8_t consecutiveFailuresBeforeOff);
+                     uint8_t consecutiveFailuresBeforeOff,
+                     bool activeLow = false);
 
     void begin(uint32_t nowMs); // configure pin as output, switch OFF
     void applyReading(const Result<int, PowerError>& reading, uint32_t nowMs);
@@ -44,6 +49,7 @@ private:
     uint32_t minOnTimeMs_;
     uint32_t minOffTimeMs_;
     uint8_t failureLimit_;
+    bool activeLow_;
     bool on_ = false;
     uint32_t lastChangeMs_ = 0;
     uint8_t consecutiveFailures_ = 0;

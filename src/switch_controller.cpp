@@ -5,11 +5,13 @@ SwitchController::SwitchController(uint8_t pin,
                                    int offThresholdW,
                                    uint32_t minOnTimeMs,
                                    uint32_t minOffTimeMs,
-                                   uint8_t consecutiveFailuresBeforeOff)
+                                   uint8_t consecutiveFailuresBeforeOff,
+                                   bool activeLow)
     : pin_(pin),
       minOnTimeMs_(minOnTimeMs),
       minOffTimeMs_(minOffTimeMs),
-      failureLimit_(consecutiveFailuresBeforeOff) {
+      failureLimit_(consecutiveFailuresBeforeOff),
+      activeLow_(activeLow) {
     // Normalize an inverted configuration: hysteresis requires
     // onThreshold > offThreshold.
     if (onThresholdW <= offThresholdW) {
@@ -30,7 +32,8 @@ void SwitchController::begin(uint32_t nowMs) {
 void SwitchController::setOutput(bool on, uint32_t nowMs) {
     on_ = on;
     lastChangeMs_ = nowMs;
-    digitalWrite(pin_, on ? HIGH : LOW);
+    // Physical level: ON is HIGH by default, LOW when activeLow is set.
+    digitalWrite(pin_, (on != activeLow_) ? HIGH : LOW);
 }
 
 uint32_t SwitchController::timeInCurrentStateMs(uint32_t nowMs) const {
