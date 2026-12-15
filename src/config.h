@@ -68,7 +68,7 @@ constexpr uint8_t SWITCH_PIN = 6;             // signal pin (see README)
 // (3.3 V on the pin, default), true = ON is LOW (0 V, active-low relay).
 constexpr bool SWITCH_ACTIVE_LOW = true;
 constexpr int POWER_ON_THRESHOLD_W = 5000;    // boiler ON at/above
-constexpr int POWER_OFF_THRESHOLD_W = 4500;   // boiler OFF at/below (hysteresis)
+constexpr int POWER_OFF_THRESHOLD_W = 4800;   // boiler OFF at/below (hysteresis)
 constexpr uint32_t MIN_ON_TIME_MS = 300000;   // 5 min: protect relay + boiler
 constexpr uint32_t MIN_OFF_TIME_MS = 300000;   // 5 min
 constexpr uint8_t FAILURES_BEFORE_FORCED_OFF = 5; // ~5 polls without any
@@ -89,6 +89,17 @@ constexpr uint32_t NTP_SYNC_INTERVAL_S = 86400;      // daily, RTC-based
 constexpr uint32_t NTP_RETRY_INTERVAL_MS = 1800000;  // 30 min while unsynced
 constexpr uint32_t NTP_TIMEOUT_MS = 5000;
 
+// Seasonal theoretical peak power of the installation: the Pmax (W) the
+// panels actually deliver at solar noon on a clear SUMMER day (e.g. the
+// inverter's peak rating, ~ the kWc rating). From this and the day of the
+// year, the firmware computes the theoretical midday Pmax of each day
+// (clear-sky solar model, using WEATHER_LATITUDE below). When that
+// theoretical Pmax is below POWER_ON_THRESHOLD_W, the sun cannot switch
+// the boiler on that day at all (deep winter), so the backup grid charge
+// is forced at BACKUP_START_HOUR regardless of the weather forecast.
+// 0 disables this seasonal override.
+constexpr int INSTALL_PMAX_SUMMER_MIDDAY_W = 12000; // e.g. 6000 for a 6 kWc plant
+
 // --- Backup grid charge (anti-cold-water) --------------------------------
 // If the switch has been ON less than BACKUP_MIN_ACTIVATION_H during the
 // last BACKUP_HISTORY_DAYS days AND tomorrow's sunshine forecast is below
@@ -96,11 +107,11 @@ constexpr uint32_t NTP_TIMEOUT_MS = 5000;
 // next day, from BACKUP_START_HOUR for BACKUP_CHARGE_DURATION_H.
 // The decision is evaluated daily at WEATHER_FETCH_HOUR (local).
 constexpr bool BACKUP_ENABLED = true;
-constexpr float BACKUP_MIN_ACTIVATION_H = 2.0;
+constexpr float BACKUP_MIN_ACTIVATION_H = 5.0;
 constexpr uint8_t BACKUP_HISTORY_DAYS = 2;
 constexpr float BACKUP_SUNSHINE_THRESHOLD_H = 4.0;
 constexpr uint8_t BACKUP_START_HOUR = 13;
-constexpr uint8_t BACKUP_CHARGE_DURATION_H = 3;
+constexpr uint8_t BACKUP_CHARGE_DURATION_H = 2;
 constexpr uint8_t WEATHER_FETCH_HOUR = 18; // after solar peak, before night
 
 // Sunshine forecast (Open-Meteo; MeteoSwiss publishes its sunshine

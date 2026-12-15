@@ -1,9 +1,44 @@
 #include "services/backup_charge.h"
 #include "utils/logging.h"
+#include <cmath>
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg2Rad = kPi / 180.0;
+} // namespace
 
 BackupChargeController::BackupChargeController(IForecastProvider& provider,
                                                const BackupChargeConfig& config)
     : provider_(&provider), config_(config) {}
+
+float BackupChargeController::theoreticalMiddayPmaxW(long localDayNumber,
+                                                  double latitudeDeg,
+                                                  int pmaxSummerMiddayW) {
+    if (pmaxSummerMiddayW <= 0) return -1.0f; // feature disabled
+
+    // Calendar day of the year (1..365) from the Unix day number, via
+    // Hinnant's civil_from_days (its doy is March-based: 0 = Mar 1).
+    const long z = localDayNumber + 719468L;
+    const long era = (z >= 0 ? z : z - 146096L) / 146097L;
+    const unsigned long doe = (unsigned long)(z - era * 146097L);
+    const unsigned long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned long marchDoy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0,365]
+    const unsigned long dayOfYear =
+        (marchDoy >= 306) ? marchDoy - 305 : marchDoy + 60; // Jan 1 = 1
+
+    // Solar declination (Cooper's approximation) and noon elevation.
+    const double decl = -23.44 * std::cos(2.0 * kPi * (double)(dayOfYear + 10) / 365.0);
+    const double lat = latitudeDeg * kDeg2Rad;
+    const double elevNoonDeg = 90.0 - std::fabs(lat - decl * kDeg2Rad) / kDeg2Rad;
+
+    // Clear-sky model: power ~ sin(noon elevation), normalized so that the
+    // summer solstice (decl = +23.44 deg) equals pmaxSummerMiddayW.
+    const double elevSummerDeg =
+        90.0 - std::fabs(lat - 23.44 * kDeg2Rad) / kDeg2Rad;
+    const double ratio = std::sin(elevNoonDeg * kDeg2Rad) /
+                         std::sin(elevSummerDeg * kDeg2Rad);
+    return (float)(pmaxSummerMiddayW * ratio);
+}
 
 void BackupChargeController::tick(unsigned long localEpochSeconds,
                                   const ActivationTracker& tracker) {
@@ -41,7 +76,21 @@ void BackupChargeController::tick(unsigned long localEpochSeconds,
         (uint32_t)(config_.minActivationHours * 3600.0f) * 1000UL;
 
     const bool notEnoughHeating = onMs < thresholdMs;
-    const bool poorSunTomorrow = sunshineHours < config_.sunshineThresholdHours;
+    bool poorSunTomorrow = sunshineHours < config_.sunshineThresholdHours;
+
+    // Seasonal override: if the theoretical midday Pmax of the charge day
+    // (tomorrow) is below the switch ON threshold, the sun cannot turn the
+    // boiler on that day at all -> force the grid charge regardless of
+    // the weather forecast.
+    if (!poorSunTomorrow && config_.installPmaxSummerMiddayW > 0) {
+        const float pmax = theoreticalMiddayPmaxW(day + 1, config_.latitudeDeg,
+                                                  config_.installPmaxSummerMiddayW);
+        LOG_VALUE("BACKUP", "theoretical midday Pmax tomorrow W=", (int)(pmax + 0.5f));
+        if (pmax >= 0.0f && pmax < (float)config_.switchOnThresholdW) {
+            poorSunTomorrow = true;
+            LOG_INFO("BACKUP", "seasonal Pmax too low, forcing grid charge");
+        }
+    }
 
     if (!notEnoughHeating || !poorSunTomorrow) {
         return;

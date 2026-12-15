@@ -8,10 +8,13 @@
 // Backup grid-charging of the boiler.
 //
 // Once per day (at fetchHour), if the switch has been ON less than
-// minActivationHours over the last historyDays AND the forecast promises
-// less than sunshineThresholdHours of sunshine tomorrow, the boiler is
-// charged from the grid the NEXT day: the switch is forced ON from
-// startHour for chargeDurationHours.
+// minActivationHours over the last historyDays AND the charge day is
+// expected to be solar-poor, the boiler is charged from the grid the NEXT
+// day: the switch is forced ON from startHour for chargeDurationHours.
+// "Solar-poor" means the sunshine forecast is below sunshineThresholdHours
+// OR (seasonal override) the theoretical midday Pmax of the charge day
+// is below switchOnThresholdW, i.e. a day where the sun cannot switch the
+// boiler on at all.
 //
 // Fail-safe: without a valid clock, nothing is ever forced ON from the
 // grid. Without access to the weather, a conservative 0 sunshine hours is
@@ -24,6 +27,12 @@ struct BackupChargeConfig {
     uint8_t startHour;            // e.g. 13 (local)
     uint8_t chargeDurationHours;  // e.g. 3
     uint8_t fetchHour;            // e.g. 18 (local, daily evaluation)
+    // Seasonal theoretical peak power (0 = feature disabled):
+    int installPmaxSummerMiddayW = 0; // Pmax at solar noon on a summer day
+    double latitudeDeg = 46.5;       // for the solar elevation model
+    int switchOnThresholdW = 5000;       // "too low" = theoretical midday Pmax
+                                       // below this: the sun cannot turn the
+                                       // switch ON that day
 };
 
 class BackupChargeController {
@@ -44,6 +53,15 @@ public:
     bool evaluatedToday(long localDayNumber) const {
         return lastEvaluateDay_ == localDayNumber;
     }
+
+    // Theoretical clear-sky midday peak power (W) of the installation for
+    // the given local day number (days since 1970-01-01), from the day of
+    // year and the latitude: solar declination (Cooper) -> noon elevation
+    // -> power ~ sin(elevation), normalized so the summer solstice equals
+    // pmaxSummerMiddayW. Returns -1 when the feature is disabled (<= 0).
+    static float theoreticalMiddayPmaxW(long localDayNumber,
+                                      double latitudeDeg,
+                                      int pmaxSummerMiddayW);
 
 private:
     IForecastProvider* provider_;

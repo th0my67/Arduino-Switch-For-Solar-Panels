@@ -34,10 +34,14 @@ evaluates both of these conditions:
 
 When both hold, the boiler is charged **from the grid** the next day:
 the switch is forced ON at **13:00** for **3 hours**, regardless of
-production. Without a valid clock nothing is ever forced ON from the
-grid; when the forecast cannot be fetched, 0 sunshine hours are assumed
-for tomorrow (conservative worst case). All thresholds are configurable
-(see below).
+production. In addition, if `INSTALL_PMAX_SUMMER_MIDDAY_W` is set, the
+theoretical midday Pmax of the charge day is computed from the day of the
+year (clear-sky solar model); when it is below the ON threshold, the sun
+cannot switch the boiler on that day at all and the grid charge is
+forced regardless of the forecast (deep winter). Without a valid clock
+nothing is ever forced ON from the grid; when the forecast cannot be
+fetched, 0 sunshine hours are assumed for tomorrow (conservative worst
+case). All thresholds are configurable (see below).
 
 The sunshine forecast comes from the Open-Meteo daily API — see
 [Sunshine forecast](#sunshine-forecast) for why not MeteoSwiss.
@@ -184,6 +188,7 @@ by the radio; micro-amps range for the CPU during standby sleep.
 | `WEATHER_FETCH_HOUR` | `18` | Local hour at which the daily evaluation runs (after the solar peak, before night sleep). |
 | `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | `46.5` / `6.6` | Forecast location. |
 | `WEATHER_TIMEZONE` | `Europe/Zurich` | Timezone sent to Open-Meteo so that forecast days match local days. |
+| `INSTALL_PMAX_SUMMER_MIDDAY_W` | `0` (disabled) | Pmax (W) the installation actually delivers at solar noon on a clear **summer** day (≈ the kWc rating, e.g. `6000`). From this, the day of the year and `WEATHER_LATITUDE`, the firmware computes each day's theoretical clear-sky midday Pmax. When it falls below `POWER_ON_THRESHOLD_W`, the sun cannot switch the boiler on that day at all (deep winter), so the backup grid charge is forced at `BACKUP_START_HOUR` regardless of the weather forecast. |
 
 Behavior notes:
 

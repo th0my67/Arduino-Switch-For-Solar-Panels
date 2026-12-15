@@ -127,6 +127,9 @@ BackupChargeConfig backupConfig = {
     config::BACKUP_START_HOUR,
     config::BACKUP_CHARGE_DURATION_H,
     config::WEATHER_FETCH_HOUR,
+    config::INSTALL_PMAX_SUMMER_MIDDAY_W,
+    config::WEATHER_LATITUDE,
+    config::POWER_ON_THRESHOLD_W,
 };
 BackupChargeController backupCharge(sunshineForecast, backupConfig);
 bool backupWindowWasActive = false;

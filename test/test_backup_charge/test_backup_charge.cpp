@@ -231,6 +231,63 @@ void test_next_day_can_schedule_again(void) {
     TEST_ASSERT_EQUAL_UINT32(at(20739, 13), backup.scheduledStartEpoch());
 }
 
+void test_theoretical_pmax_summer_solstice_matches_config(void) {
+    // 2026-06-21 = Unix day 20625 (summer solstice).
+    const float p = BackupChargeController::theoreticalMiddayPmaxW(20625, 46.5, 6000);
+    TEST_ASSERT_FLOAT_WITHIN(30.0f, 6000.0f, p); // normalized to the solstice
+}
+
+void test_theoretical_pmax_winter_solstice_is_much_lower(void) {
+    // 2026-12-21 = Unix day 20808 (winter solstice).
+    const float p = BackupChargeController::theoreticalMiddayPmaxW(20808, 46.5, 6000);
+    // sin(20.06 deg)/sin(66.94 deg) ~ 0.373 -> ~2236 W at 46.5 deg N.
+    TEST_ASSERT_FLOAT_WITHIN(60.0f, 2236.0f, p);
+    TEST_ASSERT_TRUE(p < 5000.0f); // below the ON threshold: sun cannot switch on
+}
+
+void test_theoretical_pmax_disabled_returns_minus_one(void) {
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f,
+        BackupChargeController::theoreticalMiddayPmaxW(20808, 46.5, 0));
+}
+
+void test_seasonal_override_forces_charge_on_sunny_winter_day(void) {
+    FakeForecastProvider provider;
+    provider.scripted.push_back(Result<float, ForecastError>::ok(8.0f)); // sunny!
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker;
+    tracker.record(at(20808, 12), true);
+    tracker.record(at(20808, 12) + 3600, false); // 1 h ON < 2 h: cold boiler
+
+    // Winter day, 18:00: forecast sunny (8 h >= 4 h) would normally NOT
+    // charge, but the theoretical Pmax of tomorrow (~2236 W) is below the
+    // ON threshold -> the charge is forced anyway.
+    backup.tick(at(20808, 18), tracker);
+    TEST_ASSERT_TRUE(backup.isScheduled());
+    TEST_ASSERT_EQUAL_UINT32(at(20809, 13), backup.scheduledStartEpoch());
+}
+
+void test_seasonal_override_does_not_fire_in_summer(void) {
+    FakeForecastProvider provider;
+    provider.scripted.push_back(Result<float, ForecastError>::ok(8.0f)); // sunny
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker;
+    tracker.record(at(20625, 12), true);
+    tracker.record(at(20625, 12) + 3600, false); // cold boiler
+
+    // Summer day: theoretical Pmax tomorrow ~6000 W >= 5000 W -> no forcing
+    // despite the cold boiler and despite... forecast is sunny anyway.
+    backup.tick(at(20625, 18), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_schedule_created_when_cold_and_gloomy);
@@ -245,5 +302,10 @@ int main() {
     RUN_TEST(test_invalid_clock_does_nothing);
     RUN_TEST(test_no_forcing_before_first_evaluation);
     RUN_TEST(test_next_day_can_schedule_again);
+    RUN_TEST(test_theoretical_pmax_summer_solstice_matches_config);
+    RUN_TEST(test_theoretical_pmax_winter_solstice_is_much_lower);
+    RUN_TEST(test_theoretical_pmax_disabled_returns_minus_one);
+    RUN_TEST(test_seasonal_override_forces_charge_on_sunny_winter_day);
+    RUN_TEST(test_seasonal_override_does_not_fire_in_summer);
     return UNITY_END();
 }
