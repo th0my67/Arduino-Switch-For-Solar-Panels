@@ -155,6 +155,70 @@ void test_time_rollover_is_safe(void) {
     TEST_ASSERT_FALSE(c.isOn());
 }
 
+void test_wallclock_formula_wraps_modularly(void) {
+    // main.cpp wallClockMs() is exactly (uint32_t)(rtcEpoch * 1000UL):
+    // the product overflows uint32 and wraps every ~49.7 days
+    // (2^32/1000 s). The design relies on modular subtraction everywhere,
+    // so verify the EXACT formula across a wrap with a realistic epoch,
+    // then feed the wrapped values to the controller.
+    //
+    // 419 * 2^32 = 1799591297024, so epoch 1799591290 s lands 7024 ms
+    // below the wrap and epoch +90 s lands just past it.
+    const unsigned long e1 = 1799591290UL;
+    const unsigned long e2 = e1 + 90UL; // one 90 s poll later, across the wrap
+    const uint32_t ms1 = (uint32_t)(e1 * 1000UL);
+    const uint32_t ms2 = (uint32_t)(e2 * 1000UL);
+    TEST_ASSERT_TRUE(ms1 > ms2); // ms2 wrapped past zero
+    // The modular difference must still be exactly the 90 s poll interval.
+    TEST_ASSERT_EQUAL_UINT32(90000UL, ms2 - ms1);
+
+    auto c = makeController();
+    c.begin(ms1);
+    c.applyReading(Result<int, PowerError>::ok(6000), ms1);
+    TEST_ASSERT_FALSE(c.isOn()); // min OFF not elapsed
+    c.applyReading(Result<int, PowerError>::ok(6000), ms2); // 90 s, across wrap
+    TEST_ASSERT_FALSE(c.isOn()); // 90 s < 5 min: still OFF
+    // Reach exactly min OFF time, still across the wrap.
+    const uint32_t ms3 = ms2 + (kMinOff - 90000UL);
+    c.applyReading(Result<int, PowerError>::ok(6000), ms3);
+    TEST_ASSERT_TRUE(c.isOn());
+}
+
+void test_ntp_domain_jump_impact_is_bounded(void) {
+    // At the FIRST NTP sync the RTC epoch jumps from its power-on value
+    // (2000-01-01 + uptime) to the real time, so wallClockMs() changes
+    // domain once (later daily resyncs only shift by the RTC drift).
+    // The modular elapsed across the jump is arbitrary: at most ONE switch
+    // decision can be early/late. After it, lastChangeMs_ lives in the new
+    // domain and every minimum duration is enforced normally again.
+    const unsigned long preSyncEpoch = 946684800UL + 120UL; // 2000-01-01 + 2 min
+    const unsigned long postSyncEpoch = 1797000000UL;       // real time
+    const uint32_t preMs = (uint32_t)(preSyncEpoch * 1000UL);
+    const uint32_t postMs = (uint32_t)(postSyncEpoch * 1000UL);
+
+    auto c = makeController();
+    c.begin(preMs);
+    // First reading after the sync, in the new domain.
+    c.applyReading(Result<int, PowerError>::ok(6000), postMs);
+    const uint32_t jumpElapsed = postMs - preMs; // modular, arbitrary
+    // The jump decision is consistent with the modular elapsed...
+    TEST_ASSERT_EQUAL_INT(jumpElapsed >= kMinOff ? 1 : 0, c.isOn() ? 1 : 0);
+    // ...and it is the ONLY decision that can be affected.
+    if (c.isOn()) {
+        // Min ON is enforced from the jump decision onward (new domain).
+        c.applyReading(Result<int, PowerError>::ok(100), postMs + 60000UL);
+        TEST_ASSERT_TRUE(c.isOn()); // 1 min < 5 min: holds ON
+        c.applyReading(Result<int, PowerError>::ok(100), postMs + kMinOn);
+        TEST_ASSERT_FALSE(c.isOn()); // 5 min elapsed: OFF
+    } else {
+        // Min OFF is enforced from the jump onward (new domain).
+        c.applyReading(Result<int, PowerError>::ok(6000), postMs + 60000UL);
+        TEST_ASSERT_FALSE(c.isOn()); // 1 min < 5 min: holds OFF
+        c.applyReading(Result<int, PowerError>::ok(6000), postMs + kMinOff);
+        TEST_ASSERT_TRUE(c.isOn()); // 5 min elapsed: ON
+    }
+}
+
 void test_inverted_thresholds_are_normalized(void) {
     // on < off is a misconfiguration; the controller must still hysteres.
     // Normalized: on = mid+1 = 4751, off = mid = 4750.
@@ -237,6 +301,8 @@ int main() {
     RUN_TEST(test_force_on);
     RUN_TEST(test_force_on_then_force_off);
     RUN_TEST(test_time_rollover_is_safe);
+    RUN_TEST(test_wallclock_formula_wraps_modularly);
+    RUN_TEST(test_ntp_domain_jump_impact_is_bounded);
     RUN_TEST(test_inverted_thresholds_are_normalized);
     RUN_TEST(test_time_in_current_state);
     RUN_TEST(test_active_low_inverts_pin_levels);

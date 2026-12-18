@@ -10,7 +10,7 @@ water boiler:
 
 - the switch goes **ON** as soon as production reaches the ON threshold
   (default 5000 W), so the boiler heats only from solar surplus;
-- the switch goes **OFF** below the OFF threshold (default 4500 W). The gap
+- the switch goes **OFF** below the OFF threshold (default 4800 W). The gap
   between the two thresholds is an hysteresis: the relay never chatters
   when production oscillates around the limit;
 - minimum ON and OFF durations (5 min by default) protect the relay and
@@ -27,13 +27,13 @@ Solar production is not guaranteed: after a few very cloudy days the
 boiler may end up lukewarm. Once per day (at 18:00 by default) the board
 evaluates both of these conditions:
 
-1. the switch has been **ON less than 2 hours** over the last
+1. the switch has been **ON less than 5 hours** over the last
    **2 days** (the sun did not heat the boiler enough), AND
 2. tomorrow's forecast promises **less than 4 hours of sunshine**
    (tomorrow will not fix it either).
 
 When both hold, the boiler is charged **from the grid** the next day:
-the switch is forced ON at **13:00** for **3 hours**, regardless of
+the switch is forced ON at **13:00** for **2 hours**, regardless of
 production. In addition, if `INSTALL_PMAX_SUMMER_MIDDAY_W` is set, the
 theoretical midday Pmax of the charge day is computed from the day of the
 year (clear-sky solar model); when it is below the ON threshold, the sun
@@ -42,6 +42,15 @@ forced regardless of the forecast (deep winter). Without a valid clock
 nothing is ever forced ON from the grid; when the forecast cannot be
 fetched, 0 sunshine hours are assumed for tomorrow (conservative worst
 case). All thresholds are configurable (see below).
+
+**Restart behavior (anti-cold-water):** the ON-hours history and any
+pending schedule live in RAM only. After a restart the history reads as
+**0 hours** (the array is zero-initialized, never garbage), so the
+firmware treats the boiler as under-heated. Moreover, if the restart
+happens while the current time is already inside the day's charge window
+and the seasonal model says the sun cannot heat the boiler today, the
+remainder of the window is forced immediately. A restart therefore fails
+toward **overheating, never toward cold water**.
 
 The sunshine forecast comes from the Open-Meteo daily API — see
 [Sunshine forecast](#sunshine-forecast) for why not MeteoSwiss.
@@ -125,7 +134,7 @@ by the radio; micro-amps range for the CPU during standby sleep.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `INVERTER_IP` | `192.168.1.161` | LAN IP address of the inverter. |
+| `INVERTER_IP` | `192.168.0.50` | LAN IP address of the inverter. |
 
 ### SolarEdge (cloud API)
 
@@ -140,9 +149,9 @@ by the radio; micro-amps range for the CPU during standby sleep.
 | Parameter | Default | Description |
 |---|---|---|
 | `SWITCH_PIN` | `6` | Digital pin emitting the 3.3 V signal. |
-| `SWITCH_ACTIVE_LOW` | `false` | Physical level of `SWITCH_PIN` when the switch is ON: `false` = ON is HIGH (3.3 V on the pin, default); `true` = ON is LOW (0 V), for active-low relays. OFF is always the opposite level, including at boot and in fail-safe. |
+| `SWITCH_ACTIVE_LOW` | `true` | Physical level of `SWITCH_PIN` when the switch is ON: `false` = ON is HIGH (3.3 V on the pin, default); `true` = ON is LOW (0 V), for active-low relays. OFF is always the opposite level, including at boot and in fail-safe. |
 | `POWER_ON_THRESHOLD_W` | `5000` | Production (W) at/above which the switch turns ON. |
-| `POWER_OFF_THRESHOLD_W` | `4500` | Production (W) at/below which it turns OFF. Must be below the ON threshold (an inverted pair is auto-normalized at startup). |
+| `POWER_OFF_THRESHOLD_W` | `4800` | Production (W) at/below which it turns OFF. Must be below the ON threshold (an inverted pair is auto-normalized at startup). |
 | `MIN_ON_TIME_MS` | `300000` | Minimum time the switch stays ON (5 min). |
 | `MIN_OFF_TIME_MS` | `300000` | Minimum time it stays OFF (5 min). |
 | `FAILURES_BEFORE_FORCED_OFF` | `5` | Consecutive failed readings that force the switch OFF (fail-safe). |
@@ -179,16 +188,16 @@ by the radio; micro-amps range for the CPU during standby sleep.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `BACKUP_ENABLED` | `true` | Master switch of the feature. |
-| `BACKUP_MIN_ACTIVATION_H` | `2.0` | The boiler is considered "not heated enough" if the switch was ON less than this many hours over the history window. |
+| `BACKUP_ENABLED` | `1` | Master switch of the feature. **Must stay a preprocessor macro** (`#define`, overridable with `-DBACKUP_ENABLED=0`): `main.cpp` gates the feature behind `#if BACKUP_ENABLED`, and a `constexpr bool` would be evaluated as 0 by the preprocessor, silently compiling the feature out. |
+| `BACKUP_MIN_ACTIVATION_H` | `5.0` | The boiler is considered "not heated enough" if the switch was ON less than this many hours over the history window. |
 | `BACKUP_HISTORY_DAYS` | `2` | Look-back window (days, including today) for the ON-hours check. |
 | `BACKUP_SUNSHINE_THRESHOLD_H` | `4.0` | Below this many forecast sunshine hours tomorrow counts as a "poor solar day". |
 | `BACKUP_START_HOUR` | `13` | Local hour at which the forced grid charge starts the next day. Keep it before `SLEEP_START_HOUR`. |
-| `BACKUP_CHARGE_DURATION_H` | `3` | Forced charge duration (hours). |
+| `BACKUP_CHARGE_DURATION_H` | `2` | Forced charge duration (hours). |
 | `WEATHER_FETCH_HOUR` | `18` | Local hour at which the daily evaluation runs (after the solar peak, before night sleep). |
 | `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | `46.5` / `6.6` | Forecast location. |
 | `WEATHER_TIMEZONE` | `Europe/Zurich` | Timezone sent to Open-Meteo so that forecast days match local days. |
-| `INSTALL_PMAX_SUMMER_MIDDAY_W` | `0` (disabled) | Pmax (W) the installation actually delivers at solar noon on a clear **summer** day (≈ the kWc rating, e.g. `6000`). From this, the day of the year and `WEATHER_LATITUDE`, the firmware computes each day's theoretical clear-sky midday Pmax. When it falls below `POWER_ON_THRESHOLD_W`, the sun cannot switch the boiler on that day at all (deep winter), so the backup grid charge is forced at `BACKUP_START_HOUR` regardless of the weather forecast. |
+| `INSTALL_PMAX_SUMMER_MIDDAY_W` | `12000` | Pmax (W) the installation actually delivers at solar noon on a clear **summer** day (≈ the kWc rating, e.g. `6000`). From this, the day of the year and `WEATHER_LATITUDE`, the firmware computes each day's theoretical clear-sky midday Pmax. When it falls below `POWER_ON_THRESHOLD_W`, the sun cannot switch the boiler on that day at all (deep winter), so the backup grid charge is forced at `BACKUP_START_HOUR` regardless of the weather forecast. `0` disables the seasonal override. |
 
 Behavior notes:
 
@@ -231,7 +240,7 @@ Requirements: [PlatformIO](https://platformio.org/).
 
 ```bash
 tools/build.sh            # unit tests + all firmware builds
-pio test -e native_test   # 160 host unit tests
+pio test -e native_test   # 179 host unit tests
 tools/upload.sh                          # upload Fronius release firmware
 tools/upload.sh mkr1010_solaredge       # upload SolarEdge firmware
 pio device monitor                      # serial console (debug env)
@@ -241,10 +250,20 @@ Unit tests run on the host against small Arduino stubs (`test/arduino_stubs`)
 with the real ArduinoJson and ArduinoHttpClient libraries: parsing (all
 malformed/absent-field variants), both unit conversions (kW/W/MW), URL
 validation, HTTP classification (401/403/404/429/5xx, TLS, truncated or
-oversized bodies), retry bounds, hysteresis, rollover, NTP packet
+oversized bodies), retry bounds, hysteresis, rollover (the `wallClockMs()`
+`(uint32_t)(epoch * 1000UL)` domain wraps every ~49.7 days: modular
+differences stay exact across the wrap, and the one-time domain jump at
+the first NTP sync can only affect a single switch decision), NTP packet
 validation, night detection, sunshine forecast extraction (date parsing,
 null values, day matching), ON-hours tracking (day boundaries, capped
 gaps, history windows) and the full backup-charge decision matrix.
+`test_backup_integration` additionally mirrors `main.cpp`'s per-poll
+wiring statement for statement with the real `config.h` values and
+simulates full days (including night sleeps), proving end-to-end that
+the boiler is forced ON at `BACKUP_START_HOUR` in the December
+no-sun scenario — the suite that would have caught the shipped
+`#if BACKUP_ENABLED` bug (main.cpp itself is excluded from the native
+build, so its wiring is otherwise untested).
 
 ### Build environments (platformio.ini)
 
@@ -275,9 +294,6 @@ At night the LED stays off while the board sleeps.
 2. Pick `INVERTER_BRAND` in `src/config.h` and check the inverter
    parameters.
 3. `tools/upload.sh` (or the `mkr1010_solaredge` variant).
-
-The legacy single-file implementation is kept in `main/` for reference;
-it is not part of the build.
 
 ## Warning
 

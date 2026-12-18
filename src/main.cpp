@@ -120,17 +120,15 @@ OpenMeteoForecast sunshineForecast(config::WEATHER_LATITUDE,
                                     config::WEATHER_TIMEZONE, httpClient,
                                     !ETHERNET_ENABLED);
 ActivationTracker activationTracker;
-BackupChargeConfig backupConfig = {
-    config::BACKUP_MIN_ACTIVATION_H,
-    config::BACKUP_HISTORY_DAYS,
-    config::BACKUP_SUNSHINE_THRESHOLD_H,
-    config::BACKUP_START_HOUR,
-    config::BACKUP_CHARGE_DURATION_H,
-    config::WEATHER_FETCH_HOUR,
-    config::INSTALL_PMAX_SUMMER_MIDDAY_W,
-    config::WEATHER_LATITUDE,
-    config::POWER_ON_THRESHOLD_W,
-};
+BackupChargeConfig backupConfig(config::BACKUP_MIN_ACTIVATION_H,
+                                config::BACKUP_HISTORY_DAYS,
+                                config::BACKUP_SUNSHINE_THRESHOLD_H,
+                                config::BACKUP_START_HOUR,
+                                config::BACKUP_CHARGE_DURATION_H,
+                                config::WEATHER_FETCH_HOUR,
+                                config::INSTALL_PMAX_SUMMER_MIDDAY_W,
+                                config::WEATHER_LATITUDE,
+                                config::POWER_ON_THRESHOLD_W);
 BackupChargeController backupCharge(sunshineForecast, backupConfig);
 bool backupWindowWasActive = false;
 #endif
@@ -190,6 +188,19 @@ void setup() {
 #endif
 
     rtcEpochSource.begin(); // must run before the first deepSleep alarm
+#if !DEBUG
+    // The ArduinoLowPower library drives the SAME hardware RTC through its
+    // own private RTCZero instance. Its first deepSleep() calls
+    // rtc.begin(false), which performs a full RTC reset and — after a
+    // power-on reset — wipes the clock back to 2000-01-01, destroying any
+    // epoch set before it (the backup schedule and the night detection
+    // would then run on a wrong clock until the next NTP sync). Trigger
+    // that one-time library init NOW, while the clock still holds no
+    // meaningful time, so the NTP sync below is never wiped afterwards.
+    // Debug builds never call LowPower (lowPowerWait() is a plain delay),
+    // hence the guard.
+    LowPower.attachInterruptWakeup(RTC_ALARM_WAKEUP, NULL, (irq_mode)0);
+#endif
     switchController.begin(wallClockMs());
 
     if (!ensureNetwork()) {

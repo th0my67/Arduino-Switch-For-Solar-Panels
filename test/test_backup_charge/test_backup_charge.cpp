@@ -23,14 +23,10 @@ public:
 };
 
 static BackupChargeConfig makeConfig() {
-    BackupChargeConfig c;
-    c.minActivationHours = 2.0f;       // boiler must have been ON >= 2 h
-    c.historyDays = 2;
-    c.sunshineThresholdHours = 4.0f;   // tomorrow below 4 h sunshine -> charge
-    c.startHour = 13;
-    c.chargeDurationHours = 3;
-    c.fetchHour = 18;
-    return c;
+    // minActivation 2 h, history 2 days, sunshine threshold 4 h,
+    // charge 13:00 for 3 h, evaluation at 18:00. Seasonal override
+    // disabled by default (installPmaxSummerMiddayW = 0).
+    return BackupChargeConfig(2.0f, 2, 4.0f, 13, 3, 18);
 }
 
 static const unsigned long kDay = 86400UL;
@@ -288,6 +284,91 @@ void test_seasonal_override_does_not_fire_in_summer(void) {
     TEST_ASSERT_FALSE(backup.isScheduled());
 }
 
+void test_boot_inside_window_forces_remainder_when_seasonally_poor(void) {
+    FakeForecastProvider provider;
+    provider.scripted.push_back(Result<float, ForecastError>::ok(8.0f)); // sunny
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker; // fresh RAM: reads as 0 h heated
+
+    // Winter day (20808 = 2026-12-21), boot at 14:00 — inside the
+    // 13:00-16:00 window, before any daily evaluation. The sun cannot
+    // reach the ON threshold today -> force the remainder of the window.
+    backup.tick(at(20808, 14), tracker);
+    TEST_ASSERT_TRUE(backup.isScheduled());
+    TEST_ASSERT_TRUE(backup.shouldForceOn(at(20808, 14)));
+    TEST_ASSERT_TRUE(backup.shouldForceOn(at(20808, 15, 59)));
+    TEST_ASSERT_FALSE(backup.shouldForceOn(at(20808, 16, 0)));
+    TEST_ASSERT_EQUAL_INT(0, provider.calls); // no forecast fetch at boot
+}
+
+void test_boot_inside_window_does_not_force_in_summer(void) {
+    FakeForecastProvider provider;
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker;
+
+    // Summer day (20625 = 2026-06-21), boot at 14:00 inside the window:
+    // the sun CAN reach the ON threshold -> no boot forcing.
+    backup.tick(at(20625, 14), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+    TEST_ASSERT_FALSE(backup.shouldForceOn(at(20625, 14)));
+}
+
+void test_boot_outside_window_does_not_force(void) {
+    FakeForecastProvider provider;
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker;
+
+    // Winter day, boot at 10:00 (before the window) and 17:00 (after it).
+    backup.tick(at(20808, 10), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+    backup.tick(at(20808, 17), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+}
+
+void test_boot_check_disarms_after_first_evaluation(void) {
+    FakeForecastProvider provider;
+    auto config = makeConfig();
+    config.installPmaxSummerMiddayW = 6000;
+    config.latitudeDeg = 46.5;
+    config.switchOnThresholdW = 5000;
+    BackupChargeController backup(provider, config);
+    ActivationTracker tracker;
+    // Day 20808 (winter): 3 h ON — above the 2 h requirement.
+    tracker.record(at(20808, 12), true);
+    tracker.record(at(20808, 12) + 3UL * 3600UL, false);
+
+    // Evaluation day 1 at 18:00: heated enough -> no schedule.
+    provider.scripted.push_back(Result<float, ForecastError>::ok(8.0f));
+    backup.tick(at(20808, 18), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+
+    // Day 2: no heating. Evaluation at 18:00 still sees day 1's 3 h in
+    // its 2-day window -> no schedule for day 3.
+    provider.scripted.push_back(Result<float, ForecastError>::ok(8.0f));
+    backup.tick(at(20809, 18), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+
+    // Day 3 at 14:00, inside the window: the 2-day window [day2..day3]
+    // now reads 0 h — below the requirement. If the boot check were still
+    // armed it would force the window here (winter, seasonally poor);
+    // it must have disarmed after the first evaluation.
+    backup.tick(at(20810, 14), tracker);
+    TEST_ASSERT_FALSE(backup.isScheduled());
+    TEST_ASSERT_FALSE(backup.shouldForceOn(at(20810, 14)));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_schedule_created_when_cold_and_gloomy);
@@ -307,5 +388,9 @@ int main() {
     RUN_TEST(test_theoretical_pmax_disabled_returns_minus_one);
     RUN_TEST(test_seasonal_override_forces_charge_on_sunny_winter_day);
     RUN_TEST(test_seasonal_override_does_not_fire_in_summer);
+    RUN_TEST(test_boot_inside_window_forces_remainder_when_seasonally_poor);
+    RUN_TEST(test_boot_inside_window_does_not_force_in_summer);
+    RUN_TEST(test_boot_outside_window_does_not_force);
+    RUN_TEST(test_boot_check_disarms_after_first_evaluation);
     return UNITY_END();
 }

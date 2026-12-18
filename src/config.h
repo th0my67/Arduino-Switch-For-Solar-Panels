@@ -12,6 +12,17 @@
 
 // All project-wide constants in one place. Values target a Fronius inverter
 // on the local network and a boiler switched above 5000 W of production.
+
+// Master switch of the backup grid-charge feature. MUST stay a preprocessor
+// macro (not a constexpr bool): main.cpp gates the whole feature behind
+// `#if BACKUP_ENABLED`, and the preprocessor evaluates any identifier that
+// is not a macro as 0 — a constexpr here would silently compile the feature
+// out of the firmware while all unit tests still pass (this exact bug
+// shipped once). Override with -DBACKUP_ENABLED=0 to disable.
+#ifndef BACKUP_ENABLED
+#define BACKUP_ENABLED 1
+#endif
+
 namespace config {
 
 // WiFi credentials (from arduino_secrets.h, gitignored)
@@ -106,7 +117,7 @@ constexpr int INSTALL_PMAX_SUMMER_MIDDAY_W = 12000; // e.g. 6000 for a 6 kWc pla
 // BACKUP_SUNSHINE_THRESHOLD_H, the boiler is charged from the grid the
 // next day, from BACKUP_START_HOUR for BACKUP_CHARGE_DURATION_H.
 // The decision is evaluated daily at WEATHER_FETCH_HOUR (local).
-constexpr bool BACKUP_ENABLED = true;
+// The feature itself is enabled/disabled by the BACKUP_ENABLED macro above.
 constexpr float BACKUP_MIN_ACTIVATION_H = 5.0;
 constexpr uint8_t BACKUP_HISTORY_DAYS = 2;
 constexpr float BACKUP_SUNSHINE_THRESHOLD_H = 4.0;

@@ -52,6 +52,34 @@ void BackupChargeController::tick(unsigned long localEpochSeconds,
     const long day = (long)(localEpochSeconds / 86400UL);
     const int hour = (int)((localEpochSeconds / 3600UL) % 24UL);
 
+    // Boot recovery: until the first daily evaluation has run, the RAM
+    // history is empty (a restart forgets it) and any schedule made before
+    // the restart is lost. If we are already inside today's charge window
+    // and the sun cannot heat the boiler today, force the remainder of the
+    // window now — a restart must fail toward overheating, never toward
+    // cold water. Seasonal model only (no forecast fetch at boot); this
+    // check disarms itself after the first daily evaluation.
+    if (lastEvaluateDay_ == kNeverEvaluated && !hasSchedule_ &&
+        hour >= (int)config_.startHour &&
+        hour < (int)config_.startHour + (int)config_.chargeDurationHours &&
+        config_.installPmaxSummerMiddayW > 0) {
+        const uint32_t onMs =
+            tracker.onMsInLastDays(localEpochSeconds, config_.historyDays);
+        const uint32_t thresholdMs =
+            (uint32_t)(config_.minActivationHours * 3600.0f) * 1000UL;
+        const float pmax = theoreticalMiddayPmaxW(day, config_.latitudeDeg,
+                                                  config_.installPmaxSummerMiddayW);
+        if (onMs < thresholdMs && pmax >= 0.0f &&
+            pmax < (float)config_.switchOnThresholdW) {
+            startEpoch_ = (unsigned long)day * 86400UL +
+                          (unsigned long)config_.startHour * 3600UL;
+            endEpoch_ = startEpoch_ +
+                        (unsigned long)config_.chargeDurationHours * 3600UL;
+            hasSchedule_ = true;
+            LOG_INFO("BACKUP", "boot inside charge window, forcing remainder");
+        }
+    }
+
     // One evaluation per day, inside the fetch hour.
     if (hour != config_.fetchHour) return;
     if (lastEvaluateDay_ == day) return;
