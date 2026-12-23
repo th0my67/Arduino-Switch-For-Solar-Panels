@@ -2,24 +2,27 @@
 
 ## What this application does
 
-This firmware runs on an **Arduino MKR WiFi 1010** (also works on a Nano 33
-IoT) plugged into your home network. Every 90 seconds it polls the power
-currently produced by your solar inverter and drives a 3.3 V signal on
-**pin 6** that can trigger an external switch — typically the contactor of a
-water boiler:
+This firmware runs on an **Arduino MKR WiFi 1010** (WiFi) or an **Arduino
+MKR Zero with the MKR ETH Shield** (Ethernet). Every 90 seconds it polls the
+power currently produced by your solar inverter and drives a configurable
+digital signal on **pin 6** that can trigger an external switch — typically
+the contactor of a water boiler. By default, `SWITCH_ACTIVE_LOW=true` means
+ON is **LOW (0 V)**; set it to `false` for an active-high 3.3 V signal:
 
-- the switch goes **ON** as soon as production reaches the ON threshold
-  (default 5000 W), so the boiler heats only from solar surplus;
-- the switch goes **OFF** below the OFF threshold (default 4800 W). The gap
-  between the two thresholds is an hysteresis: the relay never chatters
-  when production oscillates around the limit;
+- the switch goes **ON** when production reaches the ON threshold (default
+  5000 W), subject to the minimum OFF time, so the boiler heats only from
+  solar surplus;
+- the switch goes **OFF** at or below the OFF threshold (default 4800 W).
+  The gap between the two thresholds is a hysteresis: the relay never
+  chatters when production oscillates around the limit;
 - minimum ON and OFF durations (5 min by default) protect the relay and
   the boiler from rapid cycling;
 - if the inverter cannot be read for several polls in a row, the switch is
   forced **OFF** (fail-safe: the boiler must never heat from grid power
   unknowingly);
-- at night (from 21:00 by default) the switch is cut, the WiFi module is
-  powered down and the board deep-sleeps until morning.
+- at night (from 21:00 by default) the switch is cut, the network link is
+  dropped (and the WiFi radio powered down on WiFi builds), and the board
+  deep-sleeps until morning.
 
 ### Backup grid charge (anti-cold-water)
 
@@ -57,7 +60,7 @@ The sunshine forecast comes from the Open-Meteo daily API — see
 
 ### Supported inverters
 
-Two inverter backends are compiled in, selected by a single constant in
+Two inverter backends are available, selected by a single constant in
 `src/config.h` (`INVERTER_BRAND`):
 
 | Brand | API | Where | Transport |
@@ -67,8 +70,9 @@ Two inverter backends are compiled in, selected by a single constant in
 
 Practical differences:
 
-- **Fronius**: purely local. No Internet access needed, values are
-  instantaneous. Point `INVERTER_IP` at the inverter.
+- **Fronius**: inverter readings are purely local and instantaneous. Point
+  `INVERTER_IP` at the inverter. NTP synchronization and the optional
+  Open-Meteo backup-charge feature still require Internet access.
 - **SolarEdge**: cloud. The board needs Internet access and a site API key
   (monitoring portal, "site details", API access). Values are delayed by
   the SolarEdge platform (typically a few minutes), and each poll performs
@@ -148,10 +152,10 @@ by the radio; micro-amps range for the CPU during standby sleep.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `SWITCH_PIN` | `6` | Digital pin emitting the 3.3 V signal. |
-| `SWITCH_ACTIVE_LOW` | `true` | Physical level of `SWITCH_PIN` when the switch is ON: `false` = ON is HIGH (3.3 V on the pin, default); `true` = ON is LOW (0 V), for active-low relays. OFF is always the opposite level, including at boot and in fail-safe. |
+| `SWITCH_PIN` | `6` | Digital pin driving the external switch. |
+| `SWITCH_ACTIVE_LOW` | `true` | Physical level of `SWITCH_PIN` when the switch is ON: `false` = ON is HIGH (3.3 V); `true` = ON is LOW (0 V, current default), for active-low relays. OFF is always the opposite level, including at boot and in fail-safe. |
 | `POWER_ON_THRESHOLD_W` | `5000` | Production (W) at/above which the switch turns ON. |
-| `POWER_OFF_THRESHOLD_W` | `4800` | Production (W) at/below which it turns OFF. Must be below the ON threshold (an inverted pair is auto-normalized at startup). |
+| `POWER_OFF_THRESHOLD_W` | `4800` | Production (W) at/below which it turns OFF. Must be below the ON threshold; an inverted pair fails the firmware build through a `static_assert`. |
 | `MIN_ON_TIME_MS` | `300000` | Minimum time the switch stays ON (5 min). |
 | `MIN_OFF_TIME_MS` | `300000` | Minimum time it stays OFF (5 min). |
 | `FAILURES_BEFORE_FORCED_OFF` | `5` | Consecutive failed readings that force the switch OFF (fail-safe). |
@@ -183,6 +187,23 @@ by the radio; micro-amps range for the CPU during standby sleep.
 | `WIFI_CONNECT_TIMEOUT_MS` | `20000` | Maximum blocking time to join WiFi. A rejected password fails immediately instead of retrying. |
 | `HTTP_TIMEOUT_MS` | `5000` | Per-request timeout (connection, response, body). |
 | `HTTP_MAX_BODY_BYTES` | `4096` | Response size cap — protects the 32 KB RAM of the SAMD21. |
+
+### Ethernet (MKR ETH Shield)
+
+Ethernet builds use DHCP by default and derive a stable, locally administered
+MAC address from the SAMD21 unique serial number. The following parameters
+are in `src/config.h`:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `ETHERNET_USE_STATIC_MAC` | `false` | Set to `true` to use `ETHERNET_MAC` instead of the address derived from the board serial number. |
+| `ETHERNET_MAC` | `DE:AD:BE:EF:FE:ED` | Fixed MAC address used when `ETHERNET_USE_STATIC_MAC` is `true`. |
+| `ETHERNET_DHCP_TIMEOUT_MS` | `10000` | DHCP lease timeout. |
+| `ETHERNET_USE_STATIC_IP` | `false` | Set to `true` to bypass DHCP and use the static addresses below. |
+| `ETHERNET_IP` | `192.168.0.60` | Static board IP address. |
+| `ETHERNET_DNS` | `192.168.0.254` | Static DNS server address. |
+| `ETHERNET_GATEWAY` | `192.168.0.254` | Static gateway address. |
+| `ETHERNET_SUBNET` | `255.255.255.0` | Static subnet mask. |
 
 ### Backup grid charge and sunshine forecast
 
@@ -239,11 +260,12 @@ If MeteoSwiss ever publishes a compact per-location forecast API, a
 Requirements: [PlatformIO](https://platformio.org/).
 
 ```bash
-tools/build.sh            # unit tests + all firmware builds
-pio test -e native_test   # 179 host unit tests
-tools/upload.sh                          # upload Fronius release firmware
-tools/upload.sh mkr1010_solaredge       # upload SolarEdge firmware
-pio device monitor                      # serial console (debug env)
+tools/build.sh                       # unit tests + all firmware builds
+pio test -e native_test              # host unit tests
+tools/upload.sh                      # upload Fronius WiFi release firmware
+tools/upload.sh mkr1010_solaredge    # upload SolarEdge WiFi firmware
+tools/upload.sh mkrzero_release      # upload Fronius Ethernet firmware
+pio device monitor -e mkr1010_debug  # serial console (debug env)
 ```
 
 Unit tests run on the host against small Arduino stubs (`test/arduino_stubs`)
@@ -273,7 +295,7 @@ build, so its wiring is otherwise untested).
 | `mkr1010_solaredge` | SolarEdge production build (HTTPS) |
 | `mkr1010_debug` | verbose serial + LED patterns |
 | `mkr1010_ethernet` | adds the Ethernet (SPI shield) backend |
-| `mkr1010_ota` | links the OTA library for remote updates |
+| `mkr1010_ota` | links ArduinoOTA and defines `OTA_ENABLED=1`; no OTA update handler is implemented in `main.cpp` yet |
 | `mkrzero_release` | MKR Zero + MKR ETH Shield, production (`-Os`, no logging) |
 | `mkrzero_debug` | MKR Zero + MKR ETH Shield, verbose serial + LED patterns |
 | `native_test` | host unit tests |
@@ -288,18 +310,24 @@ At night the LED stays off while the board sleeps.
 
 ## Setup
 
-1. Copy `src/arduino_secrets_example.h` to `src/arduino_secrets.h`
-   (gitignored) and fill in your WiFi credentials and — for SolarEdge —
-   your site id and API key.
-2. Pick `INVERTER_BRAND` in `src/config.h` and check the inverter
-   parameters.
-3. `tools/upload.sh` (or the `mkr1010_solaredge` variant).
+1. For WiFi builds, copy `src/arduino_secrets_example.h` to
+   `src/arduino_secrets.h` (gitignored) and fill in your WiFi credentials.
+   For SolarEdge, also fill in your site id and API key. Ethernet-only
+   Fronius builds can keep the placeholders for unused WiFi settings.
+2. Pick `INVERTER_BRAND` in `src/config.h` and check the inverter parameters
+   and switch active level. The `mkr1010_solaredge` environment selects
+   SolarEdge automatically through a compiler flag.
+3. Run `tools/upload.sh` for the MKR WiFi 1010 Fronius firmware,
+   `tools/upload.sh mkr1010_solaredge` for SolarEdge, or
+   `tools/upload.sh mkrzero_release` for the MKR Zero Ethernet firmware.
 
 ## Warning
 
 This drives mains-powered equipment through an external switch. Make sure
 your wiring, relay and isolation are appropriate before connecting any
-load.
+load. The backup grid-charge feature is enabled by default and can force the
+switch ON regardless of solar production; review its settings or set
+`BACKUP_ENABLED=0` before uploading.
 
 ## License
 
