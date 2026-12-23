@@ -76,7 +76,8 @@ constexpr const char* SOLAREDGE_HOST = "monitoringapi.solaredge.com";
 // Switch / boiler
 constexpr uint8_t SWITCH_PIN = 6;             // signal pin (see README)
 // Physical level of the pin when the switch is ON: false = ON is HIGH
-// (3.3 V on the pin, default), true = ON is LOW (0 V, active-low relay).
+// (3.3 V on the pin), true = ON is LOW (0 V, active-low relay).
+// Shipped default: true (active-low).
 constexpr bool SWITCH_ACTIVE_LOW = true;
 constexpr int POWER_ON_THRESHOLD_W = 5000;    // boiler ON at/above
 constexpr int POWER_OFF_THRESHOLD_W = 4800;   // boiler OFF at/below (hysteresis)

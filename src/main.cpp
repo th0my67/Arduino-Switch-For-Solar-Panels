@@ -23,12 +23,20 @@
 #include "time_manager.h"
 #include "utils/logging.h"
 
+// Never drive the on-board LED when it shares the switch pin: on the
+// MKR WiFi 1010 LED_BUILTIN is pin 6 == SWITCH_PIN, so any LED write
+// would actuate the boiler relay (in release the per-poll
+// digitalWrite(LED_BUILTIN, LOW) below would force the active-low
+// switch ON after every controller decision). Compile-time constant:
+// the guarded writes are dead-code eliminated on affected boards.
+constexpr bool kLedSharesSwitchPin =
+    ((int)LED_BUILTIN == (int)config::SWITCH_PIN);
+
 #if DEBUG
-// Debug LED patterns (see README):
-//   ON 4s / OFF 4s : no connection to the host
-//   ON 1s / OFF 4s : waiting for the next request
-//   ON 0.1s / OFF 0.1s : waiting for the response
+// Debug LED (see README): one blink per daytime poll. No-op on boards
+// where the LED shares the switch pin (e.g. MKR WiFi 1010).
 static void blinkLed(uint32_t onMs, uint32_t offMs) {
+    if (kLedSharesSwitchPin) return;
     digitalWrite(LED_BUILTIN, HIGH);
     delay(onMs);
     digitalWrite(LED_BUILTIN, LOW);
@@ -184,7 +192,11 @@ void setup() {
     while (!Serial && (long)(serialDeadline - millis()) > 0) {
         delay(100);
     }
-    pinMode(LED_BUILTIN, OUTPUT);
+    if (kLedSharesSwitchPin) {
+        LOG_INFO("LED", "disabled: LED_BUILTIN shares SWITCH_PIN");
+    } else {
+        pinMode(LED_BUILTIN, OUTPUT);
+    }
 #endif
 
     rtcEpochSource.begin(); // must run before the first deepSleep alarm
@@ -292,9 +304,11 @@ void loop() {
     // 6. Day: sleep until the next poll. The radio stays associated in
     //    DTIM power save (enabled in WiFiNetwork::connect).
 #if DEBUG
-    blinkLed(1000, 1000);
+    blinkLed(1000, 1000); // no-op when the LED shares the switch pin
 #else
-    digitalWrite(LED_BUILTIN, LOW);
+    if (!kLedSharesSwitchPin) {
+        digitalWrite(LED_BUILTIN, LOW); // keep the LED off
+    }
 #endif
     lowPowerWait(config::DELAY_BETWEEN_CHECKS_MS);
 }

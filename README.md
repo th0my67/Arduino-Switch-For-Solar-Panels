@@ -293,20 +293,20 @@ build, so its wiring is otherwise untested).
 |---|---|
 | `mkr1010_release` | Fronius production build, `-Os`, no logging |
 | `mkr1010_solaredge` | SolarEdge production build (HTTPS) |
-| `mkr1010_debug` | verbose serial + LED patterns |
+| `mkr1010_debug` | verbose serial (LED never driven: LED_BUILTIN = pin 6 = `SWITCH_PIN`) |
 | `mkr1010_ethernet` | adds the Ethernet (SPI shield) backend |
 | `mkr1010_ota` | links ArduinoOTA and defines `OTA_ENABLED=1`; no OTA update handler is implemented in `main.cpp` yet |
 | `mkrzero_release` | MKR Zero + MKR ETH Shield, production (`-Os`, no logging) |
-| `mkrzero_debug` | MKR Zero + MKR ETH Shield, verbose serial + LED patterns |
+| `mkrzero_debug` | MKR Zero + MKR ETH Shield, verbose serial + LED blink (1 s ON / 1 s OFF per poll) |
 | `native_test` | host unit tests |
 
-Debug LED patterns (debug env only):
-
-- ON 4s / OFF 4s : no connection to the host
-- ON 1s / OFF 4s : waiting for the next request
-- ON 0.1s / OFF 0.1s : waiting for the response
-
-At night the LED stays off while the board sleeps.
+Debug LED (debug env only): the on-board LED blinks once per daytime
+poll (ON 1 s / OFF 1 s) before the 90 s sleep; there is no LED
+signaling on connection failure or during requests. At night the LED
+stays off while the board sleeps. On boards where the LED shares
+`SWITCH_PIN` (MKR WiFi 1010: LED_BUILTIN is pin 6), the firmware never
+drives the LED, so the switch pin is driven only by the switch
+controller.
 
 ## Setup
 
